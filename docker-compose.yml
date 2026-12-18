@@ -1,0 +1,18 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: de-postgres
+    env_file: .env
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./sql:/sql:ro
+      - ./data:/data:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U de_user -d gabon_data"]
+      interval: 5s
+      retries: 5
+
+volumes:
+  pgdata:
