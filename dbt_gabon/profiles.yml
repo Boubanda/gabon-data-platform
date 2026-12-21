@@ -1,14 +1,27 @@
-# Connexion de dbt à PostgreSQL (le conteneur Docker, vu depuis Windows)
+# Connexions de dbt à PostgreSQL
 gabon:
   target: dev
   outputs:
+    # Local : PostgreSQL dans Docker
+    # Depuis Docker : host=postgres, port=5432. Depuis Windows : localhost, 5433.
     dev:
       type: postgres
-      # Depuis Docker : host=postgres, port=5432. Depuis Windows : localhost, 5433.
       host: "{{ env_var('DBT_HOST', 'localhost') }}"
       port: "{{ env_var('DBT_PORT', '5433') | int }}"
       user: de_user
-      password: "{{ env_var('DBT_PASSWORD') }}"   # jamais de mot de passe en clair
+      password: "{{ env_var('DBT_PASSWORD', '') }}"   # jamais de mot de passe en clair
       dbname: gabon_data
       schema: dbt
+      threads: 4
+
+    # Cloud : Azure Database for PostgreSQL (valeurs lues dans azure/secrets.env)
+    azure:
+      type: postgres
+      host: "{{ env_var('AZ_PG_SERVER', 'non-defini') }}.postgres.database.azure.com"
+      port: 5432
+      user: "{{ env_var('AZ_PG_ADMIN', 'non-defini') }}"
+      password: "{{ env_var('AZ_PG_PASSWORD', '') }}"
+      dbname: "{{ env_var('AZ_PG_DB', 'gabon_data') }}"
+      schema: dbt
+      sslmode: require          # connexion chiffrée obligatoire sur Azure
       threads: 4

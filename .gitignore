@@ -7,3 +7,4 @@ logs_*.txt
 dbt_gabon/target/
 dbt_gabon/logs/
 dbt_gabon/dbt_packages/
+azure/secrets.env

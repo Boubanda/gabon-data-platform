@@ -64,5 +64,27 @@ services:
     ports:
       - "8081:8081"               # documentation dbt
 
+  pipeline:
+    # Pipeline complet (ingestion -> Data Lake -> raw -> dbt) vers Azure
+    build:
+      context: .
+      dockerfile: pipeline.Dockerfile
+    image: gabon-pipeline:1.0
+    profiles: ["outils"]
+    env_file:
+      - path: azure/secrets.env # identifiants Azure (jamais dans l'image ni sur GitHub)
+        required: false
+
+  az:
+    # Azure CLI dans Docker : pas d'installation Windows (évite les blocages d'applications)
+    image: mcr.microsoft.com/azure-cli:latest
+    profiles: ["outils"]
+    entrypoint: ["az"]
+    working_dir: /workspace
+    volumes:
+      - azconfig:/root/.azure     # garde ta connexion Azure entre deux commandes
+      - .:/workspace
+
 volumes:
   pgdata:
+  azconfig:
