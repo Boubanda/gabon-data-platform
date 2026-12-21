@@ -247,3 +247,25 @@ docker compose up -d --build dashboard   # puis http://localhost:8501
 
 Choix de conception : thème sombre maritime, page déclarée en français (traduction automatique du navigateur
 désactivée), fonds de carte sans clé API, mention des sources en pied de page.
+
+### En ligne (Azure Container Apps)
+
+👉 **https://app-gabon-dashboard.bravebeach-54da8fc8.polandcentral.azurecontainerapps.io**
+(premier chargement : 10 à 30 s, l'application s'éteint quand personne ne l'utilise)
+
+- Application `app-gabon-dashboard` dans le même environnement que le job, image `gabon-dashboard` dans le registre.
+- `min-replicas 0` : aucun coût hors utilisation (part gratuite de Container Apps).
+- **Moindre privilège** : l'application se connecte avec le compte PostgreSQL `dashboard_reader`,
+  en **lecture seule** sur `dbt_marts`, `dbt_referentiel` et `dbt_staging`, y compris sur les tables que dbt
+  recrée chaque nuit (`ALTER DEFAULT PRIVILEGES`). Le script vérifie que l'écriture est refusée.
+
+```powershell
+docker run --rm -v "${PWD}:/w" -w /w postgres:16 bash azure/06_create_dashboard_reader.sh
+docker build --provenance=false --sbom=false -t acrgabondzws9y.azurecr.io/gabon-dashboard:0.3 dashboard
+docker push acrgabondzws9y.azurecr.io/gabon-dashboard:0.3
+docker compose run --rm -e IMAGE_TAG=gabon-dashboard:0.3 --entrypoint bash az azure/07_deploy_dashboard.sh
+```
+
+Incident : le site affichait « Columns not found: latitude, longitude » car le modèle dbt avait évolué
+sans que l'image du job planifié soit redéployée. Corrigé (dbt build sur Azure + image pipeline 1.5).
+Leçon : tout changement de modèle doit être suivi du redéploiement de ce qui l'exécute (prochaine étape : CI/CD).
