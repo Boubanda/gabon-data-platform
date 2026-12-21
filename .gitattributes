@@ -1,0 +1,5 @@
+# Fins de ligne : toujours LF (format Linux) pour les fichiers exécutés dans les conteneurs.
+# Sans ça, Git sous Windows peut les convertir en CRLF et bash échoue ("$'\r': command not found").
+* text=auto eol=lf
+*.png binary
+*.jpg binary
