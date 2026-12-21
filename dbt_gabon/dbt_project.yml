@@ -14,3 +14,7 @@ models:
     marts:
       +materialized: table    # table : rapide à interroger pour les tableaux de bord
       +schema: marts          # -> schéma dbt_marts
+
+seeds:
+  gabon_ports:
+    +schema: referentiel      # -> schéma dbt_referentiel (tables de référence versionnées dans git)

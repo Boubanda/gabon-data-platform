@@ -9,3 +9,13 @@ sources:
         description: "Une ligne par port et par jour : escales par type de navire, import/export estimés (tonnes)."
       - name: portwatch_ports
         description: "Référentiel des ports (position, spécialité, nombre de navires observés)."
+
+  - name: gfw
+    description: >
+      Événements AIS de Global Fishing Watch (API Events v3), zone du Gabon, fenêtre glissante de 365 jours.
+      Une ligne par événement ; l'événement complet est conservé en JSON dans la colonne payload.
+      Source : Global Fishing Watch (globalfishingwatch.org) — événements « apparents » (estimations algorithmiques).
+    schema: raw
+    tables:
+      - name: gfw_events
+        description: "Escales (port_visit), coupures AIS (gap), rencontres (encounter), stationnements (loitering)."

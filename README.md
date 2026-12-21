@@ -182,3 +182,51 @@ Les secrets sont dans `azure/secrets.env` (ignoré par git et par Docker), jamai
 - **Erreur 429 de l'API** : respect du `Retry after`, et repli sur le Data Lake.
 - **Secret de stockage tronqué à 30 caractères** : `source` coupait la chaîne de connexion à chaque `;`. La valeur est maintenant entre guillemets simples, et les secrets sont rafraîchis à chaque déploiement (vérification avec `diag_secret.sh`).
 - **Double exécution en mode repli** : `replica-retry-limit 0`, puisque le script gère déjà ses propres essais.
+
+## Plateforme maritime : Global Fishing Watch (phase 2)
+
+Deuxième source de données, au niveau de **chaque navire** : les événements AIS calculés par
+[Global Fishing Watch](https://globalfishingwatch.org) (API Events v3, accès gratuit non commercial).
+
+> Données : © Global Fishing Watch. Les événements (escales, coupures AIS, rencontres, stationnements)
+> sont des estimations algorithmiques « apparentes » : ce sont des signaux à investiguer, pas des preuves.
+
+Pourquoi pas aisstream.io (flux AIS temps réel prévu au départ) : le service n'accepte plus de comptes
+et s'arrête le 31/12/2026. GFW a environ 72 h de retard, mais fournit des événements déjà calculés.
+
+| Couche | Objet | Contenu |
+|---|---|---|
+| raw | `raw.gfw_events` | 1 ligne par événement, JSON complet dans `payload` (approche ELT), ~13 000 événements / an |
+| seed | `gfw_ports_gabon` | référentiel versionné : identifiant de port GFW -> zone portuaire, type de site |
+| staging | `stg_gfw__events`, `stg_gfw__port_visits` | champs extraits du JSON, drapeau `in_zee_gabon` (code ZEE 8476) |
+| marts | `dim_vessel` | ~990 navires : nom, MMSI, pavillon, catégorie |
+| marts | `fct_gfw_port_visit` | ~7 000 escales dans les ports gabonais, drapeau `sejour_long` (> 30 jours) |
+| marts | `fct_maritime_alert` | coupures AIS (balises exclues), rencontres en mer, stationnements > 24 h loin des ports |
+| marts | `agg_gfw_port_mensuel` | trafic mensuel par zone portuaire et catégorie de navire |
+
+Tests : 54 au total (PortWatch + GFW), dont « aucune escale d'un port étranger », dates cohérentes,
+relations navires/ports, et un **avertissement** si un nouveau port gabonais apparaît hors du référentiel.
+
+Premiers résultats (12 mois) : Port-Gentil 3 475 escales (60 % de navires offshore, capitale pétrolière),
+Libreville-Owendo 1 723 (port de commerce, 694 escales de cargos, cohérent avec PortWatch),
+229 alertes dans la ZEE (23 coupures AIS, 16 rencontres entre navires de pêche, 190 stationnements).
+
+Le jeton GFW est un secret (`GFW_TOKEN` dans `azure/secrets.env`, secret `gfw-token` du job Azure).
+
+```powershell
+# test de couverture (exploration)
+docker run --rm --env-file azure/secrets.env -v "${PWD}:/app" -w /app python:3.12-slim python scripts/gfw_coverage_test.py
+# ingestion seule
+docker run --rm --env-file azure/secrets.env -v "${PWD}:/app" -w /app python:3.12-slim python scripts/ingest_gfw.py
+```
+
+Dans Azure, `pipeline/run_pipeline.sh` ingère les deux sources avec un **repli par source** :
+si PortWatch est saturé, GFW reste à jour (et inversement), et le job signale la source en échec.
+
+### Incidents résolus (phase 2)
+
+- **aisstream.io fermé** : bascule sur Global Fishing Watch.
+- **HTTP 403, erreur Cloudflare 1010** : l'agent par défaut « Python-urllib » est bloqué ; en-tête `User-Agent` explicite.
+- **Noms de ports différents de PortWatch** (« LIBREVILLE » est un mouillage du port `gab-owendo`) : jointure sur l'identifiant de port GFW et référentiel en seed.
+- **Zone rectangulaire débordant sur les pays voisins** : filtre sur le pays du port et sur le code ZEE 8476.
+- **`--replica-retry-limit 0` ignoré par la CLI Azure** (0 traité comme vide) : PATCH direct sur l'API REST (`azure/05_set_retry_limit.sh`).

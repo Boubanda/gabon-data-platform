@@ -19,3 +19,23 @@ models:
     columns:
       - name: port_id
         tests: [unique, not_null]
+
+  - name: stg_gfw__events
+    description: "Événements AIS Global Fishing Watch, champs communs extraits du JSON."
+    columns:
+      - name: event_id
+        tests: [unique, not_null]
+      - name: event_type
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['port_visit', 'gap', 'encounter', 'loitering']
+      - name: vessel_id
+        tests: [not_null]
+
+  - name: stg_gfw__port_visits
+    description: "Escales GFW (tous pays de la zone), avec l'identifiant de port GFW."
+    columns:
+      - name: event_id
+        tests: [unique, not_null]

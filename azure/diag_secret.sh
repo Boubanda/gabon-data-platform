@@ -14,3 +14,4 @@ check() {
 }
 check pg-password "$AZ_PG_PASSWORD"
 check storage-cs "$AZ_STORAGE_CONNECTION_STRING"
+check gfw-token "${GFW_TOKEN:-}"

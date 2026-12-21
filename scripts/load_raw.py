@@ -21,9 +21,13 @@ import psycopg2
 TABLES = {
     "portwatch_ports": Path("data/portwatch_ports_gab.csv"),
     "portwatch_daily": Path("data/portwatch_daily_gab.csv"),
+    "gfw_events": Path("data/gfw_events.csv"),          # Global Fishing Watch (payload JSON)
 }
 MIN_ROWS = 15000      # en dessous : source incomplète
 MAX_AGE_DAYS = 14     # au-delà : données trop anciennes
+GFW_MIN_ROWS = 1000   # une année d'événements AIS au Gabon en compte ~13 000
+
+csv.field_size_limit(10**8)   # les événements GFW (JSON) dépassent la limite par défaut du module csv
 
 
 def connect():
@@ -60,8 +64,13 @@ def main():
     try:
         with conn.cursor() as cur:
             for table, path in TABLES.items():
+                if not path.exists():
+                    print(f"raw.{table} : fichier {path} absent, table laissée telle quelle")
+                    continue
                 n = load_table(cur, table, path)
                 print(f"raw.{table} : {n} lignes chargées depuis {path}")
+                if table == "gfw_events" and n < GFW_MIN_ROWS:
+                    sys.exit(f"ÉCHEC : GFW trop peu d'événements ({n} < {GFW_MIN_ROWS})")
 
             # Contrôles qualité AVANT de transformer
             cur.execute("SELECT COUNT(*), MAX(date)::date FROM raw.portwatch_daily")

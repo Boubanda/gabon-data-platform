@@ -1,0 +1,9 @@
+gfw_port_id,port_name,zone_portuaire,type_site
+gab-owendo,Owendo,Libreville-Owendo,Port de commerce
+gab-libreville,Libreville,Libreville-Owendo,Port de commerce
+gab-portgentil,Port-Gentil,Port-Gentil,Port de commerce
+gab-caplopez,Cap Lopez,Port-Gentil,Terminal pétrolier
+gab-m'byaoilterminal,M'Bya,Terminaux pétroliers sud,Terminal pétrolier
+gab-gambaanchorage,Gamba,Terminaux pétroliers sud,Terminal pétrolier
+gab-oguendjoterminal,Oguendjo,Terminaux pétroliers offshore,Terminal pétrolier
+gab-etame,Etame,Terminaux pétroliers offshore,Terminal pétrolier

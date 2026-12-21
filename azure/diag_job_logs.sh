@@ -17,6 +17,16 @@ ContainerAppSystemLogs_CL
 | project TimeGenerated, Raison=tostring(column_ifexists('Reason_s','')), Message=tostring(column_ifexists('Log_s',''))
 | order by TimeGenerated asc"
 
+echo "=== Résumé : lignes clés, par replica (une replica = une tentative) ==="
+az monitor log-analytics query -w "$WS" -o table --analytics-query "
+ContainerAppConsoleLogs_CL
+| where TimeGenerated > ago(1d)
+| where tostring(column_ifexists('ContainerGroupName_s','')) startswith '$EXEC'
+| extend Replica=tostring(column_ifexists('ContainerGroupName_s','')), Ligne=tostring(column_ifexists('Log_s',''))
+| where Ligne has_any ('===', 'événements', 'lignes chargées', 'Done. PASS', 'Repli', '!!!', 'ÉCHEC', 'Error', 'Data Lake :')
+| project TimeGenerated, Replica, Ligne
+| order by TimeGenerated asc"
+
 echo "=== Sortie du pipeline (40 dernières lignes) ==="
 az monitor log-analytics query -w "$WS" -o tsv --analytics-query "
 ContainerAppConsoleLogs_CL

@@ -1,0 +1,16 @@
+version: 2
+
+seeds:
+  - name: gfw_ports_gabon
+    description: >
+      Référentiel des ports gabonais tels qu'identifiés par Global Fishing Watch (gfw_port_id),
+      regroupés en zones portuaires comparables. À compléter si un nouveau port apparaît
+      (le test de relation sur fct_gfw_port_visit le signale).
+    columns:
+      - name: gfw_port_id
+        tests: [unique, not_null]
+      - name: type_site
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['Port de commerce', 'Terminal pétrolier']

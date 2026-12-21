@@ -33,3 +33,52 @@ models:
 
   - name: agg_port_annuel
     description: "Indicateurs annuels par port (escales, import/export en milliers de tonnes)."
+
+  - name: dim_vessel
+    description: "Dimension des navires observés par Global Fishing Watch dans la zone (attributs les plus récents)."
+    columns:
+      - name: vessel_id
+        tests: [unique, not_null]
+
+  - name: fct_gfw_port_visit
+    description: "Escales GFW dans les ports gabonais. Grain : escale. Source : Global Fishing Watch."
+    columns:
+      - name: event_id
+        tests: [unique, not_null]
+      - name: vessel_id
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_vessel')
+                field: vessel_id
+      - name: gfw_port_id
+        description: "Un port absent du référentiel seeds/gfw_ports_gabon.csv déclenche un avertissement."
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('gfw_ports_gabon')
+                field: gfw_port_id
+              config:
+                severity: warn
+
+  - name: fct_maritime_alert
+    description: "Signaux d'activité inhabituelle dans la ZEE du Gabon (à investiguer, pas des preuves)."
+    columns:
+      - name: event_id
+        tests: [unique, not_null]
+      - name: type_alerte
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['coupure_ais', 'rencontre_en_mer', 'stationnement_prolonge']
+      - name: vessel_id
+        tests:
+          - relationships:
+              arguments:
+                to: ref('dim_vessel')
+                field: vessel_id
+
+  - name: agg_gfw_port_mensuel
+    description: "Trafic mensuel par zone portuaire gabonaise (hors séjours de plus de 30 jours)."
