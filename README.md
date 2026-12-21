@@ -230,3 +230,20 @@ si PortWatch est saturé, GFW reste à jour (et inversement), et le job signale 
 - **Noms de ports différents de PortWatch** (« LIBREVILLE » est un mouillage du port `gab-owendo`) : jointure sur l'identifiant de port GFW et référentiel en seed.
 - **Zone rectangulaire débordant sur les pays voisins** : filtre sur le pays du port et sur le code ZEE 8476.
 - **`--replica-retry-limit 0` ignoré par la CLI Azure** (0 traité comme vide) : PATCH direct sur l'API REST (`azure/05_set_retry_limit.sh`).
+
+## Tableau de bord : Gabon Maritime Intelligence (phase 3)
+
+Application **Streamlit** (`dashboard/`) qui lit directement les tables dbt.
+
+```powershell
+docker compose up -d --build dashboard   # puis http://localhost:8501
+```
+
+- **Indicateurs des 30 derniers jours** (escales, navires, durée d'escale, alertes, coupures AIS), avec l'évolution par rapport aux 30 jours précédents.
+- **Carte maritime** (Folium) : contour officiel du Gabon (geoBoundaries, CC BY 4.0), fonds clair, satellite ou sombre (Esri), balisage OpenSeaMap, ports regroupés par zone avec étiquettes, alertes cliquables, densité d'activité, liaisons entre ports.
+- **Trafic portuaire** (Plotly) : escales mensuelles par zone (mois complets uniquement), composition par catégorie de navire, pavillons, tableau des ports.
+- **Alertes** : histogramme mensuel, navires les plus signalés, journal exportable en CSV.
+- **Fiche navire** : recherche par nom, pavillon ou MMSI, carte du parcours, chronologie des escales et des alertes.
+
+Choix de conception : thème sombre maritime, page déclarée en français (traduction automatique du navigateur
+désactivée), fonds de carte sans clé API, mention des sources en pied de page.
