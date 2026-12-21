@@ -1,0 +1,7 @@
+streamlit==1.*
+pandas==2.*
+plotly==5.*
+folium==0.18.*
+streamlit-folium==0.*
+psycopg2-binary==2.9.*
+sqlalchemy==2.*

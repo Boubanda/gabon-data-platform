@@ -79,6 +79,27 @@ services:
       - path: azure/secrets.env # identifiants Azure (jamais dans l'image ni sur GitHub)
         required: false
 
+  dashboard:
+    # Tableau de bord Streamlit (carte des escales et alertes, trafic mensuel, fiches navires)
+    build: ./dashboard
+    image: gabon-dashboard:0.2
+    container_name: de-dashboard
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8501:8501"
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: ${POSTGRES_DB}
+      DB_USER: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./dashboard/app.py:/app/app.py:ro   # modification du code visible sans reconstruire l'image
+      - ./dashboard/.streamlit:/app/.streamlit:ro
+      - ./dashboard/geo:/app/geo:ro
+
   az:
     # Azure CLI dans Docker : pas d'installation Windows (évite les blocages d'applications)
     image: mcr.microsoft.com/azure-cli:latest
