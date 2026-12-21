@@ -7,8 +7,9 @@
 \timing on
 
 -- Référentiel des ports
-DROP TABLE IF EXISTS raw.portwatch_ports;
-CREATE TABLE raw.portwatch_ports (
+-- Idempotent : la table est créée une seule fois, puis vidée et rechargée à chaque exécution
+-- (on ne la supprime pas : la couche staging s'appuie dessus)
+CREATE TABLE IF NOT EXISTS raw.portwatch_ports (
     portid TEXT, portname TEXT, country TEXT, "ISO3" TEXT, continent TEXT,
     fullname TEXT, lat TEXT, lon TEXT,
     vessel_count_total TEXT, vessel_count_container TEXT, vessel_count_dry_bulk TEXT,
@@ -18,11 +19,11 @@ CREATE TABLE raw.portwatch_ports (
     "LOCODE" TEXT, pageid TEXT, countrynoaccents TEXT, "ObjectId" TEXT,
     extracted_at TEXT
 );
+TRUNCATE raw.portwatch_ports;
 COPY raw.portwatch_ports FROM '/data/portwatch_ports_gab.csv' WITH (FORMAT csv, HEADER match);
 
 -- Activité quotidienne
-DROP TABLE IF EXISTS raw.portwatch_daily;
-CREATE TABLE raw.portwatch_daily (
+CREATE TABLE IF NOT EXISTS raw.portwatch_daily (
     date TEXT, year TEXT, month TEXT, day TEXT,
     portid TEXT, portname TEXT, country TEXT, "ISO3" TEXT,
     portcalls_container TEXT, portcalls_dry_bulk TEXT, portcalls_general_cargo TEXT,
@@ -35,6 +36,7 @@ CREATE TABLE raw.portwatch_daily (
     extracted_at TEXT,
     ingested_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+TRUNCATE raw.portwatch_daily;
 COPY raw.portwatch_daily (
     date, year, month, day, portid, portname, country, "ISO3",
     portcalls_container, portcalls_dry_bulk, portcalls_general_cargo,

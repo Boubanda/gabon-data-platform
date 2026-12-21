@@ -1,0 +1,16 @@
+name: gabon_ports
+version: "1.0.0"
+profile: gabon
+
+model-paths: ["models"]
+test-paths: ["tests"]
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  gabon_ports:
+    staging:
+      +materialized: view     # vue : toujours à jour, ne stocke rien
+      +schema: staging        # -> schéma dbt_staging
+    marts:
+      +materialized: table    # table : rapide à interroger pour les tableaux de bord
+      +schema: marts          # -> schéma dbt_marts

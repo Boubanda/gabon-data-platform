@@ -2,3 +2,8 @@
 data/
 __pycache__/
 .venv/
+logs_airflow/
+logs_*.txt
+dbt_gabon/target/
+dbt_gabon/logs/
+dbt_gabon/dbt_packages/

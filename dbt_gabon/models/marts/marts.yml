@@ -1,0 +1,35 @@
+version: 2
+
+models:
+  - name: dim_port
+    description: "Dimension des ports gabonais suivis par PortWatch."
+    columns:
+      - name: port_id
+        tests: [unique, not_null]
+
+  - name: dim_date
+    description: "Calendrier : un jour par ligne, sans trou."
+    columns:
+      - name: date_jour
+        tests: [unique, not_null]
+
+  - name: fct_port_daily
+    description: "Faits quotidiens par port. Grain : port x jour."
+    columns:
+      - name: port_id
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_port')
+                field: port_id
+      - name: date_jour
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_jour
+
+  - name: agg_port_annuel
+    description: "Indicateurs annuels par port (escales, import/export en milliers de tonnes)."

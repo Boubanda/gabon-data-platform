@@ -14,5 +14,55 @@ services:
       interval: 5s
       retries: 5
 
+  airflow:
+    build:
+      context: .
+      dockerfile: airflow.Dockerfile
+    image: gabon-airflow:3.4.1-dbt1.12.8
+    container_name: de-airflow
+    command: standalone
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/airflow
+      # Local uniquement : pas d'écran de connexion. Ne jamais faire ça en production.
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"
+      # Base de données du projet, utilisée par le DAG
+      GABON_DB_HOST: postgres
+      GABON_DB_NAME: ${POSTGRES_DB}
+      GABON_DB_USER: ${POSTGRES_USER}
+      GABON_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      # Connexion de dbt (lue par dbt_gabon/profiles.yml)
+      DBT_HOST: postgres
+      DBT_PORT: "5432"
+      DBT_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./dbt_gabon:/opt/airflow/project/dbt_gabon
+      - ./scripts:/opt/airflow/project/scripts:ro
+      - ./sql:/opt/airflow/project/sql:ro
+      - ./data:/opt/airflow/project/data
+
+  dbt:
+    build: ./dbt_gabon
+    image: gabon-dbt:1.12.8
+    profiles: ["outils"]          # ne démarre pas avec "up" : on le lance à la demande
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DBT_HOST: postgres
+      DBT_PORT: "5432"
+      DBT_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./dbt_gabon:/usr/app
+    ports:
+      - "8081:8081"               # documentation dbt
+
 volumes:
   pgdata:

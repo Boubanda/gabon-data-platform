@@ -1,0 +1,14 @@
+# Connexion de dbt à PostgreSQL (le conteneur Docker, vu depuis Windows)
+gabon:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      # Depuis Docker : host=postgres, port=5432. Depuis Windows : localhost, 5433.
+      host: "{{ env_var('DBT_HOST', 'localhost') }}"
+      port: "{{ env_var('DBT_PORT', '5433') | int }}"
+      user: de_user
+      password: "{{ env_var('DBT_PASSWORD') }}"   # jamais de mot de passe en clair
+      dbname: gabon_data
+      schema: dbt
+      threads: 4

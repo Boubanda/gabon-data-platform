@@ -1,0 +1,11 @@
+version: 2
+
+sources:
+  - name: portwatch
+    description: "Données réelles IMF PortWatch (FMI + Université d'Oxford), chargées par Airflow dans la couche raw."
+    schema: raw
+    tables:
+      - name: portwatch_daily
+        description: "Une ligne par port et par jour : escales par type de navire, import/export estimés (tonnes)."
+      - name: portwatch_ports
+        description: "Référentiel des ports (position, spécialité, nombre de navires observés)."

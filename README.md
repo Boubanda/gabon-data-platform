@@ -76,3 +76,54 @@ foreach ($f in "05_raw_portwatch","06_staging_portwatch","07_mart_portwatch") {
 ### Limites connues
 - Seuls les navires de commerce détectés par AIS sont comptés ; les escales de soutage sont exclues.
 - Les volumes sont des **estimations** (modèle FMI), pas des statistiques douanières.
+
+## Orchestration : Apache Airflow (module 3)
+
+Le DAG `dags/gabon_portwatch_daily.py` exécute tout le pipeline **chaque jour à 6h00 UTC** :
+
+```
+ingest → load_raw → check_raw → dbt_build
+```
+
+- 2 réessais automatiques (5 min d'intervalle) par tâche
+- `check_raw` bloque la transformation si : < 15 000 lignes ou données de plus de 14 jours
+- `dbt_build` construit le modèle en étoile et exécute les 17 tests dbt (échec = pipeline rouge)
+- Image Airflow personnalisée (`airflow.Dockerfile`) : dbt installé dans un environnement Python isolé
+- Chargement **idempotent** (`CREATE TABLE IF NOT EXISTS` + `TRUNCATE` + `COPY`) : relançable sans effet de bord
+
+```powershell
+docker exec de-postgres psql -U de_user -d gabon_data -c "CREATE DATABASE airflow;"   # une seule fois
+docker compose up -d
+# interface : http://localhost:8080
+```
+
+### Incident résolu (18/12/2026)
+`load_raw` échouait au 2e passage : `DROP TABLE raw.portwatch_daily` impossible car la vue
+`staging.portwatch_daily_checked` en dépend. Correction : ne plus supprimer la table raw,
+mais la vider (`TRUNCATE`) et la recharger.
+
+`dbt_build` échouait au 1er essai : `PermissionError` sur `dbt_gabon/target/manifest.json`, fichier créé
+par le conteneur dbt manuel (utilisateur root) puis réécrit par Airflow (utilisateur airflow).
+Correction : dossiers de travail séparés pour Airflow (`--target-path /tmp/dbt_target --log-path /tmp/dbt_logs`).
+Le réessai automatique a ensuite réussi sans intervention.
+
+## Transformation : dbt (module 4)
+
+Modèle en étoile construit par dbt (`dbt_gabon/`), schémas `dbt_staging` et `dbt_marts` :
+
+```
+raw.portwatch_daily ─► stg_portwatch__daily ─┬─► dim_date ──────┐
+                                             └─► fct_port_daily ─┼─► agg_port_annuel
+raw.portwatch_ports ─► stg_portwatch__ports ───► dim_port ───────┘
+```
+
+- 6 modèles, 17 tests (unicité, non-nullité, clés étrangères, cohérence des escales et tonnages)
+- `dbt build` construit les modèles **et** les teste : un test en échec bloque les modèles en aval
+- dbt tourne dans Docker (image figée `gabon-dbt:1.12.8`) : environnement reproductible
+
+```powershell
+docker compose build dbt
+docker compose run --rm dbt build --profiles-dir .
+docker compose run --rm dbt docs generate --profiles-dir .
+docker compose run --rm --service-ports dbt docs serve --profiles-dir . --host 0.0.0.0 --port 8081
+```

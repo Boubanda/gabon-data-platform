@@ -1,0 +1,21 @@
+version: 2
+
+models:
+  - name: stg_portwatch__daily
+    description: "Activité quotidienne typée. Grain : un port x un jour."
+    columns:
+      - name: jour
+        tests: [not_null]
+      - name: port_id
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_portwatch__ports')
+                field: port_id
+
+  - name: stg_portwatch__ports
+    description: "Référentiel des ports, typé."
+    columns:
+      - name: port_id
+        tests: [unique, not_null]
