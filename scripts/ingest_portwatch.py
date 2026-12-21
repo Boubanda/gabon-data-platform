@@ -20,6 +20,8 @@ Ce que fait ce script (le cœur du module 2) :
 import argparse
 import csv
 import json
+import random
+import re
 import time
 import urllib.parse
 import urllib.request
@@ -32,8 +34,20 @@ PORTS_URL = BASE + "PortWatch_ports_database/FeatureServer/0/query"
 PAGE_SIZE = 5000
 
 
-def get_json(url: str, params: dict, retries: int = 5) -> dict:
-    """Appel HTTP GET avec réessais (attente 2s, 4s, 8s...)."""
+def retry_after_seconds(err) -> int:
+    """Lit le délai demandé par l'API (« Retry after 60 sec ») ; 60 s par défaut."""
+    match = re.search(r"[Rr]etry after (\d+)", str(err))
+    return int(match.group(1)) if match else 60
+
+
+def get_json(url: str, params: dict, retries: int = 8) -> dict:
+    """Appel HTTP GET avec réessais.
+
+    - Quota dépassé (erreur 429) : on attend le délai demandé par l'API (+ marge aléatoire).
+      Dans le cloud, l'adresse IP de sortie est partagée avec d'autres clients : le quota
+      par minute de l'API peut déjà être consommé par d'autres.
+    - Autres erreurs : attente exponentielle (2 s, 4 s, 8 s...).
+    """
     full = url + "?" + urllib.parse.urlencode(params)
     for attempt in range(1, retries + 1):
         try:
@@ -45,8 +59,10 @@ def get_json(url: str, params: dict, retries: int = 5) -> dict:
         except Exception as e:  # réseau, timeout, erreur API
             if attempt == retries:
                 raise
-            wait = 2 ** attempt
-            print(f"  ! erreur ({e}), nouvel essai dans {wait}s...")
+            is_quota = "429" in str(e) or "Too many requests" in str(e)
+            wait = retry_after_seconds(e) + random.randint(5, 20) if is_quota else min(2 ** attempt, 60)
+            kind = "quota de l'API dépassé" if is_quota else f"erreur : {e}"
+            print(f"  ! {kind} (essai {attempt}/{retries}), nouvel essai dans {wait} s...", flush=True)
             time.sleep(wait)
 
 
