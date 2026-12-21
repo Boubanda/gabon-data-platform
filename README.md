@@ -127,3 +127,58 @@ docker compose run --rm dbt build --profiles-dir .
 docker compose run --rm dbt docs generate --profiles-dir .
 docker compose run --rm --service-ports dbt docs serve --profiles-dir . --host 0.0.0.0 --port 8081
 ```
+
+## Cloud : Microsoft Azure (module 5)
+
+Le pipeline tourne seul dans Azure, chaque nuit à 02h17 UTC, sans le PC.
+
+```
+API PortWatch ──► Data Lake ADLS Gen2 (raw/portwatch/ingestion_date=AAAA-MM-JJ/)
+      │                    │  (repli si l'API est indisponible)
+      ▼                    ▼
+  Job Azure Container Apps (image gabon-pipeline, registre ACR)
+      ▼
+  PostgreSQL Flexible Server (B1ms) ──► dbt build (target azure, 23 tests)
+```
+
+| Ressource | Nom | Rôle |
+|---|---|---|
+| Groupe de ressources | rg-gabon-data | contient tout |
+| Data Lake (ADLS Gen2) | stgabondatadzws9y | archive brute, partitionnée par date d'ingestion |
+| PostgreSQL Flexible Server | pg-gabon-data-dzws9y | entrepôt (raw, dbt_staging, dbt_marts) |
+| Container Registry (Basic) | acrgabondzws9y | stocke l'image du pipeline |
+| Container Apps Job | job-gabon-pipeline | exécution planifiée (cron `17 2 * * *`) |
+| Identité gérée | id-gabon-pipeline | droit AcrPull sur le registre |
+
+Scripts (lancés via le service `az`, l'Azure CLI dans Docker) :
+
+```powershell
+docker compose run --rm --entrypoint bash az azure/00_register_providers.sh
+docker compose run --rm --entrypoint bash az azure/01_create_data_lake.sh
+docker compose run --rm --entrypoint bash az azure/02_create_postgres.sh
+docker compose run --rm --entrypoint bash az azure/03_storage_secret.sh
+# image construite sur le PC (az acr build est bloqué sur Azure for Students)
+docker build --provenance=false --sbom=false -f pipeline.Dockerfile -t acrgabondzws9y.azurecr.io/gabon-pipeline:1.3 .
+docker push acrgabondzws9y.azurecr.io/gabon-pipeline:1.3
+docker compose run --rm -e IMAGE_TAG=gabon-pipeline:1.3 --entrypoint bash az azure/04_deploy_job.sh
+# diagnostic
+docker compose run --rm --entrypoint bash az azure/diag_job_logs.sh <execution>
+docker compose run --rm --entrypoint bash az azure/diag_secret.sh
+```
+
+Les secrets sont dans `azure/secrets.env` (ignoré par git et par Docker), jamais dans le code ni dans l'image.
+
+**Résilience :** si l'API PortWatch est saturée (erreur 429, quota partagé côté serveur), le script réessaie 8 fois en respectant le délai `Retry after` imposé par le service. En cas d'échec, il recharge la dernière ingestion du Data Lake, reconstruit l'entrepôt (PASS=23), puis se termine en `Failed` avec le message « SUR LES DONNÉES PRÉCÉDENTES » pour signaler la panne de la source.
+
+**Coûts :** crédit Azure for Students de 91 €, sans carte bancaire. Environ 20 €/mois après le passage du registre en Basic. Un budget `budget-gabon-data` (25 $/mois, alertes à 80 % réel et 100 % prévu) envoie un e-mail si la consommation s'emballe.
+
+### Incidents résolus (module 5)
+
+- **Région refusée** (politique Azure for Students) : déploiement en polandcentral.
+- **MissingSubscriptionRegistration** : enregistrement des fournisseurs de ressources (script 00).
+- **`az acr build` interdit** (TasksOperationsNotAllowed) : image construite sur le PC puis envoyée au registre.
+- **Environnement « Express »** créé par défaut, incompatible avec les jobs : recréé en `ConsumptionOnly`.
+- **UNAUTHORIZED au téléchargement de l'image** : l'image Docker Desktop était un manifest list avec attestations. Corrigé avec `--provenance=false --sbom=false`.
+- **Erreur 429 de l'API** : respect du `Retry after`, et repli sur le Data Lake.
+- **Secret de stockage tronqué à 30 caractères** : `source` coupait la chaîne de connexion à chaque `;`. La valeur est maintenant entre guillemets simples, et les secrets sont rafraîchis à chaque déploiement (vérification avec `diag_secret.sh`).
+- **Double exécution en mode repli** : `replica-retry-limit 0`, puisque le script gère déjà ses propres essais.

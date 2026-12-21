@@ -128,13 +128,17 @@ use_acr_admin() {
 if [ "$STATE" = "Succeeded" ]; then
   echo "Le job existe déjà : mise à jour de l'image."
   if ! az containerapp job update -n "$JOB" -g "$AZ_RG" --image "$ACR.azurecr.io/$TAG" \
-       --cron-expression "$CRON" --output none; then
+       --cron-expression "$CRON" --replica-retry-limit 0 --output none; then
     use_acr_admin
     az containerapp job registry set -n "$JOB" -g "$AZ_RG" --server "$ACR.azurecr.io" \
       --username "$ACR_USER" --password "$ACR_PASS" --output none
     az containerapp job update -n "$JOB" -g "$AZ_RG" --image "$ACR.azurecr.io/$TAG" \
       --cron-expression "$CRON" --output none
   fi
+  # Les secrets sont rafraîchis à chaque déploiement (sinon un secret mal enregistré reste faux).
+  az containerapp job secret set -n "$JOB" -g "$AZ_RG" \
+    --secrets "pg-password=$AZ_PG_PASSWORD" "storage-cs=$AZ_STORAGE_CONNECTION_STRING" --output none
+  echo "Secrets du job rafraîchis."
   echo "Job mis à jour."
 else
   # Les droits Azure (AcrPull) peuvent mettre plusieurs minutes à se propager :
@@ -143,7 +147,7 @@ else
   for TRY in 1 2 3; do
     if az containerapp job create -n "$JOB" -g "$AZ_RG" --environment "$ENV_NAME" \
       --trigger-type Schedule --cron-expression "$CRON" \
-      --replica-timeout 1800 --replica-retry-limit 1 \
+      --replica-timeout 1800 --replica-retry-limit 0 \
       --parallelism 1 --replica-completion-count 1 \
       --image "$ACR.azurecr.io/$TAG" --cpu 0.5 --memory 1.0Gi \
       --mi-user-assigned "$ID_RES" --registry-server "$ACR.azurecr.io" --registry-identity "$ID_RES" \
@@ -161,7 +165,7 @@ else
     use_acr_admin
     az containerapp job create -n "$JOB" -g "$AZ_RG" --environment "$ENV_NAME" \
       --trigger-type Schedule --cron-expression "$CRON" \
-      --replica-timeout 1800 --replica-retry-limit 1 \
+      --replica-timeout 1800 --replica-retry-limit 0 \
       --parallelism 1 --replica-completion-count 1 \
       --image "$ACR.azurecr.io/$TAG" --cpu 0.5 --memory 1.0Gi \
       --mi-user-assigned "$ID_RES" \
