@@ -1,5 +1,7 @@
 # Gabon Data Platform
 
+[![CI](https://github.com/Boubanda/gabon-data-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/Boubanda/gabon-data-platform/actions/workflows/ci.yml) [![Déploiement](https://github.com/Boubanda/gabon-data-platform/actions/workflows/deploy.yml/badge.svg)](https://github.com/Boubanda/gabon-data-platform/actions/workflows/deploy.yml)
+
 Plateforme Data Engineering d'apprentissage : collecte, stockage, transformation et exploitation de données portuaires et logistiques (données synthétiques puis publiques).
 
 ## Stack (module 1)
@@ -297,3 +299,28 @@ pour un agent de surveillance, pas une preuve d'infraction.
 
 Tests : score borné 0-100, plafonds de chaque composante, niveaux valides, unicité, relation avec `dim_vessel`.
 Le tableau de bord a un onglet **🎯 Risque navires** et affiche le score dans chaque fiche navire.
+
+## CI/CD : GitHub Actions
+
+Chaque `git push` déclenche toute la chaîne, sans commande manuelle :
+
+```
+git push ──► CI (≈ 45 s)                         ──► Déploiement (≈ 3 min, si la CI réussit sur main)
+             PostgreSQL jetable                       connexion Azure par OIDC (sans mot de passe)
+             échantillon ci/fixtures/ -> raw          images pipeline + tableau de bord (tag = commit)
+             dbt build : modèles + 48 tests           mise à jour du job planifié et du site
+             compilation du code Python               exécution immédiate du pipeline (tables à jour)
+```
+
+- `.github/workflows/ci.yml` : intégration continue sur chaque push et pull request (ignorée pour la seule documentation).
+- `.github/workflows/deploy.yml` : déploiement continu après une CI réussie sur `main` ; bouton « Run workflow » pour redéployer à la main.
+- `ci/make_fixtures.py` : régénère l'échantillon de test (~1 Mo) ; `ci/load_fixtures.py` le charge avec la fonction de production.
+- `azure/08_github_oidc.sh` : application Entra ID + identité fédérée (dépôt et branche `main` uniquement) +
+  droits limités au groupe de ressources (Contributor) et au registre (AcrPush). Les secrets de l'application restent dans Azure.
+
+### Incidents résolus (CI/CD)
+
+- **`invalid_tenant` (AADSTS90002)** : un nom de secret avait été collé à la place de sa valeur.
+- **`AADSTS700213`** : GitHub émet le sujet OIDC avec les identifiants numériques immuables du compte et du dépôt
+  (`repo:Boubanda@<id>/gabon-data-platform@<id>:ref:refs/heads/main`) ; identité fédérée créée avec ce sujet exact.
+- **`oauth2/token : EOF` à l'envoi d'une image** : coupure réseau passagère GitHub -> Azure ; envois réessayés 4 fois avec reconnexion.
