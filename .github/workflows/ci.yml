@@ -1,0 +1,56 @@
+# Intégration continue : à chaque push et pull request, on vérifie que le projet est sain
+# AVANT tout déploiement (code Python, chargement raw, modèles dbt et leurs 48 tests).
+name: CI
+
+on:
+  push:
+    paths-ignore: ["**.md", "docs/**"]     # une simple modification de documentation ne relance rien
+  pull_request:
+
+jobs:
+  tests:
+    name: Tests (Python + dbt)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:                             # base PostgreSQL jetable, détruite à la fin du job
+        image: postgres:16
+        env:
+          POSTGRES_USER: de_user
+          POSTGRES_PASSWORD: ci_password    # base de test éphémère : pas un vrai secret
+          POSTGRES_DB: gabon_data
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U de_user -d gabon_data"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+
+    env:
+      PG_HOST: localhost
+      PG_PORT: "5432"
+      PG_DB: gabon_data
+      PG_USER: de_user
+      PG_PASSWORD: ci_password
+      PG_SSLMODE: disable
+      DBT_HOST: localhost
+      DBT_PORT: "5432"
+      DBT_PASSWORD: ci_password
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Installation (mêmes versions qu'en production)
+        run: pip install "dbt-core==1.12.8" "dbt-postgres==1.11.0" psycopg2-binary
+
+      - name: Le code Python compile
+        run: python -m compileall -q scripts dashboard ci dags
+
+      - name: Chargement de l'échantillon dans raw
+        run: python ci/load_fixtures.py
+
+      - name: dbt build (référentiels, modèles, tests)
+        working-directory: dbt_gabon
+        run: dbt build --profiles-dir . --target dev

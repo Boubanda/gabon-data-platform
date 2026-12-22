@@ -1,0 +1,80 @@
+# Déploiement continu : quand la CI réussit sur main, on construit les images, on les envoie au
+# registre Azure, on met à jour le job planifié et le tableau de bord, puis on relance le pipeline
+# pour que les tables soient reconstruites avec le nouveau code (fini les colonnes manquantes).
+#
+# Connexion à Azure par OIDC : aucun mot de passe stocké dans GitHub. Azure fait confiance aux
+# jetons émis par GitHub pour CE dépôt et la branche main uniquement (azure/08_github_oidc.sh).
+# Les secrets de l'application (PostgreSQL, Data Lake, GFW) restent dans Azure.
+name: Déploiement
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:                        # bouton « Run workflow » pour redéployer à la main
+
+permissions:
+  id-token: write                           # nécessaire pour le jeton OIDC
+  contents: read
+
+concurrency: deploiement-azure              # jamais deux déploiements en même temps
+
+env:
+  ACR: acrgabondzws9y
+  RG: rg-gabon-data
+  JOB: job-gabon-pipeline
+  APP: app-gabon-dashboard
+
+jobs:
+  deploy:
+    name: Images + Azure Container Apps
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Version déployée (= commit)
+        run: echo "TAG=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+
+      - name: Connexion à Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Connexion au registre d'images
+        run: az acr login -n "$ACR"
+
+      - name: Image du pipeline
+        run: |
+          docker build --provenance=false --sbom=false -f pipeline.Dockerfile -t "$ACR.azurecr.io/gabon-pipeline:$TAG" .
+          docker push "$ACR.azurecr.io/gabon-pipeline:$TAG"
+
+      - name: Image du tableau de bord
+        run: |
+          docker build --provenance=false --sbom=false -t "$ACR.azurecr.io/gabon-dashboard:$TAG" dashboard
+          docker push "$ACR.azurecr.io/gabon-dashboard:$TAG"
+
+      - name: Mise à jour du job planifié
+        run: |
+          az config set extension.use_dynamic_install=yes_without_prompt --only-show-errors
+          az containerapp job update -n "$JOB" -g "$RG" --image "$ACR.azurecr.io/gabon-pipeline:$TAG" --output none
+
+      - name: Reconstruction des tables (exécution immédiate du pipeline)
+        run: az containerapp job start -n "$JOB" -g "$RG" --query name -o tsv
+
+      - name: Mise à jour du tableau de bord
+        run: az containerapp update -n "$APP" -g "$RG" --image "$ACR.azurecr.io/gabon-dashboard:$TAG" --output none
+
+      - name: Résumé
+        run: |
+          URL=$(az containerapp show -n "$APP" -g "$RG" --query properties.configuration.ingress.fqdn -o tsv)
+          {
+            echo "### Déploiement de la version \`$TAG\`"
+            echo "- Pipeline : \`gabon-pipeline:$TAG\` (exécution lancée, tables reconstruites d'ici ~15 min)"
+            echo "- Tableau de bord : \`gabon-dashboard:$TAG\` -> https://$URL"
+          } >> "$GITHUB_STEP_SUMMARY"
