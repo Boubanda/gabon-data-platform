@@ -269,3 +269,31 @@ docker compose run --rm -e IMAGE_TAG=gabon-dashboard:0.3 --entrypoint bash az az
 Incident : le site affichait « Columns not found: latitude, longitude » car le modèle dbt avait évolué
 sans que l'image du job planifié soit redéployée. Corrigé (dbt build sur Azure + image pipeline 1.5).
 Leçon : tout changement de modèle doit être suivi du redéploiement de ce qui l'exécute (prochaine étape : CI/CD).
+
+## Score de risque par navire (étape 2)
+
+Modèle `fct_vessel_risk` : un score de **0 à 100** par navire dans la ZEE du Gabon, calculé par des règles
+**transparentes** (chaque point est justifié dans la colonne `motifs`). C'est un outil de **priorisation**
+pour un agent de surveillance, pas une preuve d'infraction.
+
+| Composante | Règle | Max |
+|---|---|---|
+| Coupures AIS volontaires | 10 pts la 1re, +5 par coupure suivante (max 30), +1 pt par 24 h cumulées (max 10) | 40 |
+| Rencontres en mer | 20 pts avec un transporteur frigorifique (transbordement possible), 5 pts entre navires de pêche (pêche en bœuf probable), max 30 ; +10 si pêche sans autorisation publique correspondante | 40 |
+| Stationnements inhabituels | 5 pts par stationnement > 24 h hors des zones offshore habituelles | 15 |
+| Pavillon | 10 pts si inconnu, 5 si pavillon de complaisance (liste ITF, seed `pavillons_complaisance`) | 10 |
+| Identité | 5 pts si le navire n'a pas de nom | 5 |
+
+- **Zones offshore habituelles déduites des données** : cellules de 0,1° (~11 km) où au moins 5 navires de
+  service différents stationnent (desserte des plateformes). Y stationner ne compte pas.
+- Niveaux : faible < 15 ≤ modéré < 35 ≤ élevé < 60 ≤ critique.
+- Résultat sur 12 mois : 937 navires, **6 « élevé »**, 20 « modéré », 911 « faible » : un agent peut se concentrer sur 26 navires.
+
+**Itération (v1 -> v2)**, après examen du classement :
+- les plafonds saturaient dès 2 événements (7 coupures = 2 coupures) : barème progressif et prise en compte de la durée ;
+- les rencontres entre chalutiers d'une même flotte (numéros consécutifs) relèvent probablement de la
+  **pêche en bœuf**, une technique normale : elles comptent désormais beaucoup moins que les rencontres avec
+  un transporteur frigorifique (transbordement possible).
+
+Tests : score borné 0-100, plafonds de chaque composante, niveaux valides, unicité, relation avec `dim_vessel`.
+Le tableau de bord a un onglet **🎯 Risque navires** et affiche le score dans chaque fiche navire.

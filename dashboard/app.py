@@ -140,8 +140,22 @@ def load():
     return visits, alerts, monthly, vessels, ports, density
 
 
+@st.cache_data(ttl=900)
+def load_risk():
+    # Si la table n'existe pas encore, l'exception remonte et Streamlit NE met PAS le résultat en cache :
+    # le score apparaîtra dès qu'il sera calculé, sans attendre l'expiration du cache.
+    with engine().connect() as c:
+        r = pd.read_sql(text("select * from dbt_marts.fct_vessel_risk"), c)
+    r["nom_navire"] = r["nom_navire"].fillna("(sans nom)")
+    return r
+
+
 try:
     visits, alerts, monthly, vessels, ports, density = load()
+    try:
+        risk = load_risk()
+    except Exception:          # modèle pas encore construit dans cette base
+        risk = pd.DataFrame(columns=["vessel_id", "score_risque", "niveau_risque", "motifs"])
 except Exception as e:
     st.error(f"Impossible de lire les tables dbt : {e}")
     st.stop()
@@ -221,8 +235,10 @@ kpi(k[4], "Coupures AIS", (cur_a["type_alerte"] == "coupure_ais").sum(),
     (prev_a["type_alerte"] == "coupure_ais").sum(), inverse=True)
 st.write("")
 
-tab_map, tab_traffic, tab_alerts, tab_vessel = st.tabs(
-    ["🗺️  Carte maritime", "📊  Trafic portuaire", "🚨  Alertes", "🚢  Fiche navire"])
+tab_map, tab_traffic, tab_alerts, tab_risk, tab_vessel = st.tabs(
+    ["🗺️  Carte maritime", "📊  Trafic portuaire", "🚨  Alertes", "🎯  Risque navires", "🚢  Fiche navire"])
+
+NIVEAUX = {"Critique": "#ef4444", "Élevé": "#f97316", "Modéré": "#f59e0b", "Faible": "#22c55e"}
 
 
 # ------------------------------------------------------------------ carte
@@ -446,6 +462,79 @@ with tab_alerts:
     st.download_button("⬇️ Exporter le journal (CSV)", journal.to_csv(index=False).encode("utf-8"),
                        "alertes_zee_gabon.csv", "text/csv")
 
+# ------------------------------------------------------------------ risque
+with tab_risk:
+    if not len(risk):
+        st.warning("Le score de risque n'est pas encore calculé dans cette base (lancer dbt build).")
+    else:
+        rk = risk[risk["categorie_navire"].isin(cats)]
+        k = st.columns(4)
+        for col, niv in zip(k, ["Critique", "Élevé", "Modéré", "Faible"]):
+            n = int((rk["niveau_risque"] == niv).sum())
+            col.markdown(f"<div class='kpi' style='border-top:3px solid {NIVEAUX[niv]}'><div class='lbl'>"
+                         f"Risque {niv.lower()}</div><div class='val'>{n}</div>"
+                         f"<div class='dlt flat'>navires</div></div>", unsafe_allow_html=True)
+        st.write("")
+        c1, c2 = st.columns([3, 2])
+        with c1:
+            st.markdown("<div class='section'>Navires à examiner en priorité</div>", unsafe_allow_html=True)
+            top = rk[rk["score_risque"] >= 15].sort_values(["score_risque", "nb_coupures"], ascending=False)
+            st.dataframe(top[["nom_navire", "score_risque", "niveau_risque", "motifs", "pavillon", "categorie_navire"]]
+                         .reset_index(drop=True),
+                         hide_index=True, use_container_width=True, height=470, column_config={
+                             "_index": None,
+                             "nom_navire": st.column_config.TextColumn("Navire", width="medium"),
+                             "pavillon": st.column_config.TextColumn("Pavillon", width="small"),
+                             "categorie_navire": st.column_config.TextColumn("Catégorie", width="medium"),
+                             "score_risque": st.column_config.ProgressColumn("Score /100", format="%d", min_value=0,
+                                                                             max_value=100, width="medium"),
+                             "niveau_risque": st.column_config.TextColumn("Niveau", width="small"),
+                             "motifs": st.column_config.TextColumn("Motifs", width="large")})
+        with c2:
+            st.markdown("<div class='section'>Origine des points (navires signalés)</div>", unsafe_allow_html=True)
+            sig = rk[rk["score_risque"] >= 15]      # sinon les 5 pts de pavillon des 900 navires « faibles » écrasent tout
+            parts = pd.DataFrame({
+                "composante": ["Coupures AIS", "Rencontres en mer", "Stationnements inhabituels", "Pavillon", "Identité"],
+                "points": [sig["pts_coupures"].sum(), sig["pts_rencontres"].sum(), sig["pts_stationnements"].sum(),
+                           sig["pts_pavillon"].sum(), sig["pts_identite"].sum()]})
+            fig = px.bar(parts.sort_values("points"), x="points", y="composante", orientation="h",
+                         color_discrete_sequence=[TEAL], labels={"points": "Points cumulés", "composante": ""})
+            fig = plot_style(fig, 230)
+            fig.update_layout(hovermode="closest")
+            st.plotly_chart(fig, use_container_width=True)
+            st.markdown("<div class='section'>Répartition des scores</div>", unsafe_allow_html=True)
+            fig = px.histogram(rk[rk["score_risque"] > 0], x="score_risque", color="niveau_risque", nbins=20,
+                               color_discrete_map=NIVEAUX, labels={"score_risque": "Score", "niveau_risque": "Niveau"},
+                               category_orders={"niveau_risque": list(NIVEAUX)})
+            fig = plot_style(fig, 220)
+            fig.update_layout(hovermode="closest", yaxis_title="Navires")
+            st.plotly_chart(fig, use_container_width=True)
+        with st.expander("ℹ️  Comment le score est-il calculé ?"):
+            st.markdown("""
+Score de **0 à 100** par navire, sur les 365 derniers jours, dans la ZEE du Gabon. Les règles sont volontairement
+**simples et explicables** : chaque point apparaît dans la colonne « Motifs ».
+
+| Composante | Règle | Maximum |
+|---|---|---|
+| Coupures AIS volontaires | 10 pts la 1re, +5 par coupure suivante (max 30), +1 pt par 24 h de coupure cumulées (max 10) | 40 |
+| Rencontres en mer | 20 pts si un transporteur frigorifique est impliqué (transbordement possible), 5 pts entre navires de pêche (pêche en bœuf probable), max 30 ; +10 si navire de pêche sans autorisation publique correspondante | 40 |
+| Stationnements inhabituels | 5 pts par stationnement > 24 h **hors des zones offshore habituelles** | 15 |
+| Pavillon | 10 pts si inconnu, 5 si pavillon de complaisance (liste ITF) | 10 |
+| Identité | 5 pts si le navire n'a pas de nom | 5 |
+
+**Zones offshore habituelles** : cellules d'environ 11 km où au moins 5 navires de service différents stationnent
+(desserte des plateformes pétrolières). Y stationner est normal et ne compte pas.
+
+**Niveaux** : faible < 15 ≤ modéré < 35 ≤ élevé < 60 ≤ critique. Le total est plafonné à 100.
+
+**Pourquoi distinguer les rencontres** : deux chalutiers d'une même flotte qui naviguent côte à côte pratiquent
+souvent la pêche en bœuf (un filet tiré à deux), une technique normale. Une rencontre avec un transporteur
+frigorifique peut en revanche correspondre à un transbordement de poisson en mer, hors de tout contrôle portuaire.
+
+⚠️ Outil de **priorisation**, pas une preuve : les événements Global Fishing Watch sont des estimations, et un
+pavillon de complaisance est courant dans la marine marchande légale (Panama, Liberia, Îles Marshall...).
+""")
+
 # ------------------------------------------------------------------ fiche navire
 with tab_vessel:
     counts = pd.concat([visits["vessel_id"], alerts["vessel_id"]]).value_counts().rename("n")
@@ -461,7 +550,16 @@ with tab_vessel:
     kpi(k[1], "Ports fréquentés", hv["gfw_port_id"].nunique())
     kpi(k[2], "Temps médian à quai", hv["duree_h"].median() if len(hv) else 0, fmt="{:.1f}", suffix=" h")
     kpi(k[3], "Alertes", len(ha))
-    kpi(k[4], "Dernière escale", 0, fmt="", suffix=f"{hv['debut'].max():%d/%m/%Y}" if len(hv) else "—")
+    rv = risk[risk["vessel_id"] == nav.vessel_id] if len(risk) else risk
+    if len(rv):
+        sc, niv = int(rv.iloc[0]["score_risque"]), rv.iloc[0]["niveau_risque"]
+        k[4].markdown(f"<div class='kpi' style='border-top:3px solid {NIVEAUX[niv]}'><div class='lbl'>Score de risque</div>"
+                      f"<div class='val'>{sc}<span style='font-size:1rem;color:{MUTED}'> /100</span></div>"
+                      f"<div class='dlt' style='color:{NIVEAUX[niv]}'>{niv}</div></div>", unsafe_allow_html=True)
+        if rv.iloc[0]["motifs"]:
+            st.caption(f"Motifs : {rv.iloc[0]['motifs']}")
+    else:
+        kpi(k[4], "Dernière escale", 0, fmt="", suffix=f"{hv['debut'].max():%d/%m/%Y}" if len(hv) else "—")
     st.write("")
     c1, c2 = st.columns([3, 2])
     with c1:

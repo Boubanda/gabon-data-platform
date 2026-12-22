@@ -1,0 +1,104 @@
+-- SCORE DE RISQUE par navire (0 à 100), sur la fenêtre GFW (365 jours), ZEE du Gabon.
+-- Score à base de règles, volontairement TRANSPARENT : chaque point est expliqué dans « motifs ».
+-- C'est un outil de priorisation (quels navires regarder en premier), pas une accusation.
+--
+--   (version 2 : plafonds progressifs pour départager les cas, rencontres pondérées selon leur type)
+--   Composante                       Règle                                                    Max
+--   Coupures AIS volontaires         10 pts la 1re, +5 par coupure suivante (max 30),
+--                                    +1 pt par 24 h de coupure cumulées (max 10)               40
+--   Rencontres en mer                20 pts si un transporteur frigorifique est impliqué
+--                                    (transbordement possible), 5 pts entre navires de pêche
+--                                    (pêche en bœuf probable), max 30 ; +10 si navire de
+--                                    pêche sans autorisation publique correspondante (GFW)    40
+--   Stationnements inhabituels       5 pts par stationnement > 24 h hors des zones offshore
+--                                    habituelles (voir zones_offshore)                         15
+--   Pavillon                         10 pts si pavillon inconnu, 5 si pavillon de complaisance 10
+--   Identité                         5 pts si le navire n'a pas de nom                          5
+with e as (
+    select * from {{ ref('stg_gfw__events') }} where in_zee_gabon
+),
+
+-- Zones offshore « habituelles » déduites des données : cellules de 0,1° (~11 km) où au moins
+-- 5 navires de service différents stationnent. Y stationner est normal (desserte des plateformes).
+zones_offshore as (
+    select floor(latitude * 10) as cy, floor(longitude * 10) as cx
+    from e
+    where event_type = 'loitering' and type_navire = 'other_non_fishing'
+    group by 1, 2
+    having count(distinct vessel_id) >= 5
+),
+
+coupures as (
+    select vessel_id, count(*) as nb_coupures, sum(duree_h) as h_coupures, max(duree_h) as max_coupure_h
+    from e
+    where event_type = 'gap' and type_navire <> 'gear'
+      and coalesce((payload -> 'gap' ->> 'intentionalDisabling')::boolean, false)
+    group by 1
+),
+
+rencontres as (
+    select vessel_id, count(*) as nb_rencontres,
+           count(*) filter (where payload -> 'encounter' ->> 'type' like '%carrier%') as nb_rencontres_transporteur,
+           bool_or(type_navire = 'fishing' and payload -> 'encounter' ->> 'mainVesselPublicAuthorizationStatus'
+                   = 'not_matching_relevant_public_authorization') as peche_sans_autorisation
+    from e
+    where event_type = 'encounter'
+    group by 1
+),
+
+stationnements as (
+    select l.vessel_id, count(*) as nb_stationnements, sum(l.duree_h) as h_stationnements
+    from e l
+    left join zones_offshore z on floor(l.latitude * 10) = z.cy and floor(l.longitude * 10) = z.cx
+    where l.event_type = 'loitering' and l.duree_h > 24 and coalesce(l.distance_port_km, 0) > 5
+      and z.cy is null
+    group by 1
+),
+
+points as (
+    select
+        v.vessel_id, v.nom_navire, v.mmsi, v.pavillon, v.categorie_navire,
+        coalesce(c.nb_coupures, 0)       as nb_coupures,
+        coalesce(r.nb_rencontres, 0)     as nb_rencontres,
+        coalesce(s.nb_stationnements, 0) as nb_stationnements,
+        coalesce(r.peche_sans_autorisation, false) as peche_sans_autorisation,
+        coalesce(r.nb_rencontres_transporteur, 0) as nb_rencontres_transporteur,
+        case when coalesce(c.nb_coupures, 0) = 0 then 0
+             else least(30, 10 + 5 * (c.nb_coupures - 1)) + least(10, floor(c.h_coupures / 24))::int
+        end as pts_coupures,
+        least(30, 20 * coalesce(r.nb_rencontres_transporteur, 0)
+                  + 5 * (coalesce(r.nb_rencontres, 0) - coalesce(r.nb_rencontres_transporteur, 0)))
+          + case when r.peche_sans_autorisation then 10 else 0 end as pts_rencontres,
+        least(15, 5 * coalesce(s.nb_stationnements, 0)) as pts_stationnements,
+        case when v.pavillon is null then 10 when pc.iso3 is not null then 5 else 0 end as pts_pavillon,
+        case when v.nom_navire is null then 5 else 0 end as pts_identite,
+        c.h_coupures, c.max_coupure_h, s.h_stationnements
+    from {{ ref('dim_vessel') }} v
+    left join coupures c using (vessel_id)
+    left join rencontres r using (vessel_id)
+    left join stationnements s using (vessel_id)
+    left join {{ ref('pavillons_complaisance') }} pc on pc.iso3 = v.pavillon
+    where v.type_navire <> 'gear'              -- balises de filets : pas des navires
+)
+
+select
+    *,
+    least(100, pts_coupures + pts_rencontres + pts_stationnements + pts_pavillon + pts_identite) as score_risque,
+    case
+        when least(100, pts_coupures + pts_rencontres + pts_stationnements + pts_pavillon + pts_identite) >= 60 then 'Critique'
+        when least(100, pts_coupures + pts_rencontres + pts_stationnements + pts_pavillon + pts_identite) >= 35 then 'Élevé'
+        when least(100, pts_coupures + pts_rencontres + pts_stationnements + pts_pavillon + pts_identite) >= 15 then 'Modéré'
+        else 'Faible'
+    end as niveau_risque,
+    concat_ws(' · ',
+        case when nb_coupures > 0 then nb_coupures || ' coupure(s) AIS (' || round(h_coupures) || ' h au total)' end,
+        case when nb_rencontres_transporteur > 0
+             then nb_rencontres_transporteur || ' rencontre(s) avec un transporteur frigorifique' end,
+        case when nb_rencontres > nb_rencontres_transporteur
+             then (nb_rencontres - nb_rencontres_transporteur) || ' rencontre(s) entre navires de pêche' end,
+        case when peche_sans_autorisation then 'pêche sans autorisation publique correspondante' end,
+        case when nb_stationnements > 0 then nb_stationnements || ' stationnement(s) hors zones offshore' end,
+        case when pts_pavillon = 10 then 'pavillon inconnu' when pts_pavillon = 5 then 'pavillon de complaisance (' || pavillon || ')' end,
+        case when pts_identite > 0 then 'navire sans nom' end
+    ) as motifs
+from points

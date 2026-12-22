@@ -82,3 +82,23 @@ models:
 
   - name: agg_gfw_port_mensuel
     description: "Trafic mensuel par zone portuaire gabonaise (hors séjours de plus de 30 jours)."
+
+  - name: fct_vessel_risk
+    description: >
+      Score de risque par navire (0-100) dans la ZEE du Gabon : coupures AIS, rencontres en mer,
+      stationnements hors zones offshore habituelles, pavillon, identité. Règles transparentes,
+      détail dans la colonne motifs. Outil de priorisation, pas une preuve.
+    columns:
+      - name: vessel_id
+        tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_vessel')
+                field: vessel_id
+      - name: niveau_risque
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['Faible', 'Modéré', 'Élevé', 'Critique']

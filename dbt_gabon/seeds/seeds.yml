@@ -14,3 +14,12 @@ seeds:
           - accepted_values:
               arguments:
                 values: ['Port de commerce', 'Terminal pétrolier']
+
+  - name: pavillons_complaisance
+    description: >
+      Pavillons de complaisance selon l'ITF (Fédération internationale des ouvriers du transport),
+      liste consultée en décembre 2026. Désignation syndicale, pas une classification officielle.
+      Les registres secondaires (FIS, GIS, Madère) n'ont pas de code pays propre et ne sont pas repris.
+    columns:
+      - name: iso3
+        tests: [unique, not_null]
