@@ -18,14 +18,9 @@ with e as (
     select * from {{ ref('stg_gfw__events') }} where in_zee_gabon
 ),
 
--- Zones offshore « habituelles » déduites des données : cellules de 0,1° (~11 km) où au moins
--- 5 navires de service différents stationnent. Y stationner est normal (desserte des plateformes).
+-- Zones offshore « habituelles » : voir le modèle ref_zones_offshore.
 zones_offshore as (
-    select floor(latitude * 10) as cy, floor(longitude * 10) as cx
-    from e
-    where event_type = 'loitering' and type_navire = 'other_non_fishing'
-    group by 1, 2
-    having count(distinct vessel_id) >= 5
+    select cy, cx from {{ ref('ref_zones_offshore') }}
 ),
 
 coupures as (

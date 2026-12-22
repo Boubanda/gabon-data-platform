@@ -54,3 +54,13 @@ sample = by.get("gap", []) + by.get("encounter", [])
 sample += random.sample(by.get("port_visit", []), min(300, len(by.get("port_visit", []))))
 sample += random.sample(by.get("loitering", []), min(150, len(by.get("loitering", []))))
 write("gfw_events.csv", h, sample)
+
+# Radar : cellules récurrentes (objets fixes) + 350 détections au hasard
+if Path("data/gfw_sar.csv").exists():
+    h, rows = read("data/gfw_sar.csv")
+    m, la, lo = h.index("matched"), h.index("lat"), h.index("lon")
+    from collections import Counter
+    cnt = Counter((r[la], r[lo]) for r in rows if r[m] == "False")
+    rec = [r for r in rows if r[m] == "False" and cnt[(r[la], r[lo])] >= 10]
+    rest = [r for r in rows if not (r[m] == "False" and cnt[(r[la], r[lo])] >= 10)]
+    write("gfw_sar.csv", h, rec + random.sample(rest, min(350, len(rest))))

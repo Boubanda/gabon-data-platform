@@ -21,6 +21,7 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -36,6 +37,9 @@ DATASETS = [
 ]
 PAGE = 200
 OUT = Path("data/gfw_events.csv")
+OUT_SAR = Path("data/gfw_sar.csv")
+REPORT = "https://gateway.api.globalfishingwatch.org/v3/4wings/report"
+HEADERS_UA = "gabon-maritime-intelligence/0.1 (student project; python)"
 
 
 def token() -> str:
@@ -89,6 +93,52 @@ def fetch(dataset: str, start: str, end: str, tok: str) -> list:
     return entries
 
 
+def sar_report(matched: bool, start: str, end: str, tok: str) -> list:
+    """Détections radar Sentinel-1 (4Wings, public-global-sar-presence), par jour et cellule de 0,01°.
+    Zone : ZEE officielle du Gabon (région GFW public-eez-areas 8476) ; repli sur le rectangle si refusée."""
+    params = {"spatial-resolution": "HIGH", "temporal-resolution": "DAILY", "group-by": "FLAG",
+              "datasets[0]": "public-global-sar-presence:latest", "date-range": f"{start},{end}",
+              "format": "JSON", "filters[0]": f"matched='{str(matched).lower()}'"}
+    tries = [("ZEE du Gabon", "GET", {**params, "region-id": "8476", "region-dataset": "public-eez-areas"}, None),
+             ("rectangle", "POST", params, {"geojson": {"type": "FeatureCollection", "features": [
+                 {"type": "Feature", "properties": {}, "geometry": ZONE}]}})]
+    for name, method, prm, body in tries:
+        url = REPORT + "?" + urllib.parse.urlencode(prm)
+        for attempt in range(1, 7):
+            req = urllib.request.Request(url, data=json.dumps(body).encode() if body else None, method=method,
+                                         headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json",
+                                                  "Accept": "application/json", "User-Agent": HEADERS_UA})
+            try:
+                with urllib.request.urlopen(req, timeout=180) as r:
+                    data = json.load(r)
+                rows = [x for e in data.get("entries", []) for v in e.values() for x in v]
+                print(f"  radar {'avec' if matched else 'sans'} AIS ({name}) : {len(rows)} lignes", flush=True)
+                return [dict(x, matched=matched, zone_requete=name) for x in rows]
+            except urllib.error.HTTPError as e:
+                msg = e.read().decode(errors="replace")[:200]
+                if e.code in (429, 500, 502, 503, 504, 524) and attempt < 6:
+                    print(f"  ! radar HTTP {e.code} (essai {attempt}/6), nouvel essai dans {20 * attempt} s", flush=True)
+                    time.sleep(20 * attempt)
+                    continue
+                print(f"  ! radar ({name}) refusé : HTTP {e.code} {msg}", flush=True)
+                break
+    sys.exit("Rapport radar impossible")
+
+
+def ingest_sar(start: str, end: str, tok: str) -> None:
+    rows = sar_report(False, start, end, tok)
+    time.sleep(5)                                   # un seul rapport à la fois par jeton
+    rows += sar_report(True, start, end, tok)
+    extracted = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    with OUT_SAR.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["date", "lat", "lon", "detections", "matched", "flag", "vessel_ids", "zone_requete", "extracted_at"])
+        for r in rows:
+            w.writerow([r.get("date"), r.get("lat"), r.get("lon"), r.get("detections"), r["matched"],
+                        r.get("flag") or "", r.get("vesselIDs"), r["zone_requete"], extracted])
+    print(f"{OUT_SAR} : {len(rows)} détections radar écrites", flush=True)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--days", type=int, default=365)
@@ -117,6 +167,10 @@ def main() -> None:
         for r in rows:
             w.writerow(r + [extracted])
     print(f"{OUT} : {len(rows)} événements écrits", flush=True)
+
+    # Radar : données publiées avec ~5 jours de retard
+    sar_end = dt.date.today() - dt.timedelta(days=5)
+    ingest_sar((sar_end - dt.timedelta(days=args.days)).isoformat(), sar_end.isoformat(), tok)
 
 
 if __name__ == "__main__":

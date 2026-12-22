@@ -102,3 +102,31 @@ models:
           - accepted_values:
               arguments:
                 values: ['Faible', 'Modéré', 'Élevé', 'Critique']
+
+  - name: ref_zones_offshore
+    description: "Cellules de 0,1° de desserte des plateformes (>= 5 navires de service y stationnent)."
+
+  - name: dim_port_gfw
+    description: "Ports gabonais GFW avec position de référence (médiane des escales)."
+    columns:
+      - name: gfw_port_id
+        tests: [unique, not_null]
+
+  - name: fct_sar_detection
+    description: >
+      Détections radar Sentinel-1 triées : identifiées par AIS, ou sans AIS (zone portuaire, bande côtière,
+      objet fixe, zone offshore, en mer). « En mer » = navire fantôme potentiel, priorité haute. Source : Global Fishing Watch.
+    columns:
+      - name: detection_id
+        tests: [unique, not_null]
+      - name: categorie
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['Identifié (AIS)', 'Zone portuaire', 'Bande côtière', 'Objet fixe probable', 'Zone offshore', 'En mer']
+
+  - name: agg_sar_mensuel
+    description: "Taux d'opacité mensuel (part des détections radar sans AIS), global et hors zones portuaires."
+    columns:
+      - name: mois
+        tests: [unique, not_null]

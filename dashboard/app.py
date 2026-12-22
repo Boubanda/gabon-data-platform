@@ -150,8 +150,23 @@ def load_risk():
     return r
 
 
+@st.cache_data(ttl=900)
+def load_sar():
+    # Même principe que load_risk : une table absente lève une exception, qui n'est pas mise en cache.
+    with engine().connect() as c:
+        det = pd.read_sql(text("select * from dbt_marts.fct_sar_detection"), c)
+        mois = pd.read_sql(text("select * from dbt_marts.agg_sar_mensuel order by mois"), c)
+    det["date_detection"] = pd.to_datetime(det["date_detection"])
+    mois["mois"] = pd.to_datetime(mois["mois"])
+    return det, mois
+
+
 try:
     visits, alerts, monthly, vessels, ports, density = load()
+    try:
+        sar, sar_mois = load_sar()
+    except Exception:          # radar pas encore ingéré dans cette base
+        sar, sar_mois = pd.DataFrame(), pd.DataFrame()
     try:
         risk = load_risk()
     except Exception:          # modèle pas encore construit dans cette base
@@ -235,8 +250,19 @@ kpi(k[4], "Coupures AIS", (cur_a["type_alerte"] == "coupure_ais").sum(),
     (prev_a["type_alerte"] == "coupure_ais").sum(), inverse=True)
 st.write("")
 
-tab_map, tab_traffic, tab_alerts, tab_risk, tab_vessel = st.tabs(
-    ["🗺️  Carte maritime", "📊  Trafic portuaire", "🚨  Alertes", "🎯  Risque navires", "🚢  Fiche navire"])
+tab_map, tab_traffic, tab_alerts, tab_radar, tab_risk, tab_vessel = st.tabs(
+    ["🗺️  Carte maritime", "📊  Trafic portuaire", "🚨  Alertes", "🛰️  Radar", "🎯  Risque navires", "🚢  Fiche navire"])
+
+SAR_COLORS = {"En mer": "#a855f7", "Zone offshore": "#64748b", "Objet fixe probable": "#94a3b8",
+              "Bande côtière": "#bfa6d9", "Zone portuaire": "#cbd5e1", "Identifié (AIS)": "#14b8a6"}
+
+
+def passages_radar(df):
+    """Dates de passage du satellite dans la période, de la plus récente à la plus ancienne."""
+    if not len(df):
+        return []
+    return sorted(df.loc[df["date_detection"].between(d1, d2), "date_detection"].dt.normalize().unique(),
+                  reverse=True)
 
 NIVEAUX = {"Critique": "#ef4444", "Élevé": "#f97316", "Modéré": "#f59e0b", "Faible": "#22c55e"}
 
@@ -311,6 +337,19 @@ with tab_map:
                                   "pour une carte lisible.")
         show_heat = st.checkbox("Densité d'activité", value=False)
         show_flows = st.checkbox("Liaisons entre ports", value=False)
+        show_dark = st.checkbox("Navires fantômes (radar, en mer)", value=len(sar) > 0,
+                                help="Détections radar sans AIS, au large : loin des ports, de la côte, "
+                                     "des plateformes et des objets fixes.")
+        passages = passages_radar(sar)
+        choix_passage = None
+        if show_dark and passages:
+            CUMUL = "Toute la période (cumul)"
+            choix_passage = st.selectbox(
+                "Passage satellite", [CUMUL] + [pd.Timestamp(x) for x in passages], index=1,
+                format_func=lambda x: x if isinstance(x, str) else f"{x:%d/%m/%Y}"
+                + (" (dernier)" if x == passages[0] else ""),
+                help="Le satellite radar prend une « photo » tous les 2 à 3 jours environ. Par défaut : "
+                     "la plus récente. « Cumul » superpose toutes les photos de la période.")
         alert_types = st.multiselect("Alertes", list(ALERTS), default=["coupure_ais", "rencontre_en_mer"],
                                      format_func=lambda t: ALERTS[t][0])
         st.markdown("<span class='note'>Cliquez sur un port ou une alerte pour le détail. "
@@ -365,6 +404,28 @@ with tab_map:
             if key == "zone_portuaire":
                 folium.Marker((r.lat, r.lon), icon=label(f"{LABEL_SHORT.get(nom, nom)} · {esc}", color,
                                                          left=nom in LABEL_LEFT)).add_to(fg)
+        fg.add_to(m)
+    if show_dark and len(sar):
+        dk = sar[sar["priorite_haute"] & sar["date_detection"].between(d1, d2)]
+        if isinstance(choix_passage, pd.Timestamp):
+            dk = dk[dk["date_detection"].dt.normalize() == choix_passage]
+            nom_couche = f"Navires fantômes, radar du {choix_passage:%d/%m/%Y} ({len(dk)})"
+        else:
+            nom_couche = f"Navires fantômes, radar cumul période ({len(dk)})"
+        fg = folium.FeatureGroup(name=nom_couche)
+        for r in dk.itertuples():
+            # CircleMarker (natif Leaflet) : RegularPolygonMarker charge leaflet-dvf, incompatible avec
+            # Leaflet 1.9, ce qui faisait planter toute la carte.
+            folium.CircleMarker(
+                (float(r.latitude), float(r.longitude)), radius=6, color="#ffffff", weight=1.5,
+                fill=True, fill_color="#a855f7", fill_opacity=0.9,
+                tooltip=f"Navire sans AIS (radar) — {r.date_detection:%d/%m/%Y}",
+                popup=folium.Popup(f"<div style='font-family:sans-serif;font-size:12px'><b style='color:#a855f7'>"
+                                   f"Détection radar sans AIS</b><br/>Sentinel-1, {r.date_detection:%d/%m/%Y}<br/>"
+                                   f"À {r.distance_cote_km:.0f} km de la côte, {r.distance_port_km:.0f} km du port le plus proche"
+                                   f"<br/><span style='color:#64748b'>Aucun signal AIS ne correspond : navire qui "
+                                   f"n'émet pas, ou petite embarcation sans AIS.</span></div>", max_width=280)
+            ).add_to(fg)
         fg.add_to(m)
     for t in alert_types:
         sub = a[a["type_alerte"] == t]
@@ -461,6 +522,73 @@ with tab_alerts:
                                 "Début": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm")})
     st.download_button("⬇️ Exporter le journal (CSV)", journal.to_csv(index=False).encode("utf-8"),
                        "alertes_zee_gabon.csv", "text/csv")
+
+# ------------------------------------------------------------------ radar
+with tab_radar:
+    if not len(sar):
+        st.warning("Les détections radar ne sont pas encore disponibles dans cette base.")
+    else:
+        sp = sar[sar["date_detection"].between(d1, d2)]
+        large = sp[~sp["categorie"].isin(["Zone portuaire", "Bande côtière"])]
+        opa = 100 * large.loc[~large["avec_ais"], "nb_detections"].sum() / max(large["nb_detections"].sum(), 1)
+        pas = passages_radar(sar)
+        dernier = pd.Timestamp(pas[0]) if pas else None
+        nb_dernier = int(sp.loc[sp["priorite_haute"] & (sp["date_detection"].dt.normalize() == dernier)].shape[0]) \
+            if dernier is not None else 0
+        k = st.columns(4)
+        kpi(k[0], f"Sans AIS en mer, dernier passage ({dernier:%d/%m})" if dernier is not None
+            else "Sans AIS en mer, dernier passage", nb_dernier)
+        kpi(k[1], "Sans AIS en mer (cumul période)", int(sp["priorite_haute"].sum()))
+        kpi(k[2], "Taux d'opacité au large", opa, fmt="{:.0f}", suffix=" %")
+        kpi(k[3], "Passages satellite (période)", len(pas))
+        st.caption("Une détection = un objet vu par le radar lors d'un passage. Le cumul additionne toutes les "
+                   "photos de la période : un même navire vu 10 fois compte 10 fois. Pour la situation la plus "
+                   "récente, regardez le dernier passage.")
+        st.write("")
+        c1, c2 = st.columns([3, 2])
+        with c1:
+            st.markdown("<div class='section'>Détections radar par mois</div>", unsafe_allow_html=True)
+            pm = (sp.assign(mois=sp["date_detection"].dt.to_period("M").dt.to_timestamp())
+                    .groupby(["mois", "categorie"])["nb_detections"].sum().reset_index())
+            fig = px.bar(pm, x="mois", y="nb_detections", color="categorie", color_discrete_map=SAR_COLORS,
+                         category_orders={"categorie": list(SAR_COLORS)},
+                         labels={"mois": "", "nb_detections": "Détections", "categorie": ""})
+            st.plotly_chart(axe_mois_fr(plot_style(fig, 330), pm["mois"]), use_container_width=True)
+        with c2:
+            st.markdown("<div class='section'>Taux d'opacité mensuel</div>", unsafe_allow_html=True)
+            mo = sar_mois[sar_mois["mois"].between(d1 - pd.offsets.MonthBegin(1), d2)]
+            fig = px.line(mo, x="mois", y=["taux_opacite_pct", "taux_opacite_large_pct"], markers=True,
+                          color_discrete_sequence=["#94a3b8", "#a855f7"], labels={"mois": "", "value": "%"})
+            fig.for_each_trace(lambda t: t.update(name={"taux_opacite_pct": "Toutes zones",
+                                                        "taux_opacite_large_pct": "Au large"}[t.name]))
+            st.plotly_chart(axe_mois_fr(plot_style(fig, 330), mo["mois"]), use_container_width=True)
+        st.markdown("<div class='section'>Navires fantômes en mer (priorité haute)</div>", unsafe_allow_html=True)
+        dk = sp[sp["priorite_haute"]].sort_values("date_detection", ascending=False)
+        st.dataframe(pd.DataFrame({
+            "Date": dk["date_detection"], "Latitude": dk["latitude"], "Longitude": dk["longitude"],
+            "Distance à la côte (km)": dk["distance_cote_km"], "Port le plus proche (km)": dk["distance_port_km"]}),
+            hide_index=True, use_container_width=True, height=300,
+            column_config={"_index": None, "Date": st.column_config.DateColumn(format="DD/MM/YYYY")})
+        with st.expander("ℹ️  Comment lire ces détections radar ?"):
+            st.markdown("""
+Le satellite radar européen **Sentinel-1** détecte les coques métalliques de jour comme de nuit, à travers les
+nuages. Global Fishing Watch compare chaque détection aux positions **AIS** du même moment.
+
+| Catégorie | Signification |
+|---|---|
+| **Identifié (AIS)** | la détection correspond à un navire qui émet son AIS |
+| **Zone portuaire** | sans AIS, à moins de 15 km d'un port : pirogues, barges, remorqueurs (souvent non équipés) |
+| **Bande côtière** | sans AIS, à moins de 20 km de la côte : pêche artisanale, non soumise à l'AIS |
+| **Objet fixe probable** | sans AIS, détecté dans un rayon de ~2 km au moins 10 jours : barge amarrée, épave, structure |
+| **Zone offshore** | sans AIS, dans une zone de desserte des plateformes pétrolières |
+| **En mer** | sans AIS et loin de tout cela : **navire « fantôme » potentiel**, à examiner en priorité |
+
+**Taux d'opacité au large** : part des détections radar sans AIS correspondant, hors ports et bande côtière
+(où le trafic sans AIS est normal). Le même jour, deux détections sans AIS à moins de ~2 km sont comptées
+comme un seul objet.
+⚠️ Un navire sans AIS n'est pas forcément illégal (petits navires non soumis à l'obligation) : c'est un signal
+à recouper. Le satellite ne passe pas tous les jours. Source : © Global Fishing Watch, données Copernicus Sentinel-1.
+""")
 
 # ------------------------------------------------------------------ risque
 with tab_risk:

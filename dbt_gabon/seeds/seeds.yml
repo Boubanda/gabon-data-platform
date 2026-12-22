@@ -23,3 +23,13 @@ seeds:
     columns:
       - name: iso3
         tests: [unique, not_null]
+
+  - name: cote_gabon
+    description: >
+      Trait de côte du Gabon, un point environ tous les kilomètres, tiré du contour geoBoundaries (CC BY 4.0)
+      utilisé par le tableau de bord. Sert à mesurer la distance d'une détection radar à la côte.
+    columns:
+      - name: latitude
+        tests: [not_null]
+      - name: longitude
+        tests: [not_null]

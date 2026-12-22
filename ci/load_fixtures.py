@@ -14,6 +14,7 @@ TABLES = {
     "portwatch_ports": FIXTURES / "portwatch_ports_gab.csv",
     "portwatch_daily": FIXTURES / "portwatch_daily_gab.csv",
     "gfw_events": FIXTURES / "gfw_events.csv",
+    "gfw_sar": FIXTURES / "gfw_sar.csv",
 }
 
 conn = connect()

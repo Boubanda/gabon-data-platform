@@ -22,6 +22,7 @@ TABLES = {
     "portwatch_ports": Path("data/portwatch_ports_gab.csv"),
     "portwatch_daily": Path("data/portwatch_daily_gab.csv"),
     "gfw_events": Path("data/gfw_events.csv"),          # Global Fishing Watch (payload JSON)
+    "gfw_sar": Path("data/gfw_sar.csv"),                # détections radar Sentinel-1 (avec / sans AIS)
 }
 MIN_ROWS = 15000      # en dessous : source incomplète
 MAX_AGE_DAYS = 14     # au-delà : données trop anciennes

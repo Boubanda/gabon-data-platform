@@ -64,14 +64,32 @@ def collect(cur):
         where a.type_alerte in ('coupure_ais', 'rencontre_en_mer')
           and not exists (select 1 from ops.notifications_envoyees n where n.cle = 'alert:' || a.event_id)
         order by a.debut desc""")
-    return premier, risques, alertes
+    cur.execute("select to_regclass('dbt_marts.fct_sar_detection') is not null")
+    fantomes = []
+    if cur.fetchone()[0]:
+        fantomes = fetch(cur, """
+            select 'sar:' || d.detection_id as cle, d.date_detection, d.latitude, d.longitude,
+                   d.nb_detections, d.distance_port_km
+            from dbt_marts.fct_sar_detection d
+            where d.priorite_haute
+              and not exists (select 1 from ops.notifications_envoyees n where n.cle = 'sar:' || d.detection_id)
+            order by d.date_detection desc""")
+    # Première fois que le radar est disponible : l'historique radar est enregistré sans être envoyé,
+    # pour ne pas recevoir d'un coup toutes les détections des 12 derniers mois.
+    cur.execute("select count(*) from ops.notifications_envoyees where type = 'radar'")
+    if fantomes and not premier and cur.fetchone()[0] == 0:
+        cur.executemany("insert into ops.notifications_envoyees (cle, type) values (%s, 'radar') on conflict do nothing",
+                        [(f_["cle"],) for f_ in fantomes])
+        print(f"Radar : {len(fantomes)} détection(s) historique(s) enregistrée(s) comme point de départ (sans envoi).")
+        fantomes = []
+    return premier, risques, alertes, fantomes
 
 
 def nom(x):
     return html.escape(x or "(sans nom)")
 
 
-def build_html(premier, risques, alertes):
+def build_html(premier, risques, alertes, fantomes=()):
     td = "padding:6px 10px;border-bottom:1px solid #e2e8f0;font-size:13px"
     th = td + ";background:#f1f5f9;text-align:left;color:#334155"
     parts = [f"""<div style="font-family:Arial,sans-serif;color:#0f172a;max-width:760px">
@@ -81,7 +99,8 @@ def build_html(premier, risques, alertes):
   {datetime.now(timezone.utc):%d/%m/%Y}</div></div>"""]
     if premier:
         parts.append(f"""<p>Les alertes automatiques sont activées. La situation actuelle a été enregistrée comme point de départ :
-<b>{len(risques)}</b> navire(s) en risque élevé ou critique et <b>{len(alertes)}</b> coupure(s) AIS ou rencontre(s) en mer.
+<b>{len(risques)}</b> navire(s) en risque élevé ou critique, <b>{len(alertes)}</b> coupure(s) AIS ou rencontre(s) en mer
+et <b>{len(fantomes)}</b> détection(s) radar de navires sans AIS en mer.
 Les prochains e-mails ne signaleront que les <b>nouveautés</b>.</p>""")
     if risques:
         parts.append(f"<h3 style='color:#0f2a44'>🎯 Navires à risque {'(situation actuelle)' if premier else '(nouveaux)'}</h3>"
@@ -106,6 +125,16 @@ Les prochains e-mails ne signaleront que les <b>nouveautés</b>.</p>""")
                          f"<td style='{td}'><b>{nom(a['nom_navire'])}</b> ({html.escape(a['pavillon'] or '?')})</td>"
                          f"<td style='{td}'>{det}<br><span style='color:#64748b'>{a['latitude']}, {a['longitude']}</span></td></tr>")
         parts.append("</table>")
+    if fantomes and not premier:
+        parts.append(f"<h3 style='color:#0f2a44'>🛰️ Navires sans AIS détectés par radar ({len(fantomes)})</h3>"
+                     f"<table style='border-collapse:collapse;width:100%'><tr><th style='{th}'>Date</th>"
+                     f"<th style='{th}'>Position</th><th style='{th}'>Port le plus proche</th></tr>")
+        for f_ in fantomes[:20]:
+            parts.append(f"<tr><td style='{td}'>{f_['date_detection']:%d/%m/%Y}</td>"
+                         f"<td style='{td}'>{f_['latitude']}, {f_['longitude']}</td>"
+                         f"<td style='{td}'>{f_['distance_port_km']:.0f} km</td></tr>")
+        parts.append("</table><p style='color:#64748b;font-size:12px'>Radar Sentinel-1 : navire présent mais aucun "
+                     "signal AIS correspondant (hors ports, plateformes et objets fixes).</p>")
     parts.append(f"""<p style="margin-top:18px"><a href="{DASHBOARD}" style="background:#14b8a6;color:#fff;padding:10px 16px;
 border-radius:8px;text-decoration:none;font-weight:bold">Ouvrir le tableau de bord</a></p>
 <p style="color:#64748b;font-size:11px">Signaux calculés à partir des événements AIS de Global Fishing Watch (estimations
@@ -137,10 +166,11 @@ def main():
     conn = connect()
     try:
         with conn.cursor() as cur:
-            premier, risques, alertes = collect(cur)
-            print(f"Nouveautés : {len(risques)} navire(s) à risque, {len(alertes)} alerte(s) en mer"
+            premier, risques, alertes, fantomes = collect(cur)
+            print(f"Nouveautés : {len(risques)} navire(s) à risque, {len(alertes)} alerte(s) en mer, "
+                  f"{len(fantomes)} navire(s) fantôme(s) radar"
                   f"{' (premier lancement)' if premier else ''}")
-            if not premier and not risques and not alertes:
+            if not premier and not risques and not alertes and not fantomes:
                 print("Rien de nouveau : pas d'e-mail.")
                 conn.commit()
                 return
@@ -152,8 +182,10 @@ def main():
                     bits.append(f"{len(risques)} navire(s) à risque")
                 if alertes:
                     bits.append(f"{len(alertes)} alerte(s) en mer")
+                if fantomes:
+                    bits.append(f"{len(fantomes)} navire(s) sans AIS (radar)")
                 subject = "🚨 Gabon maritime : " + ", ".join(bits)
-            body = build_html(premier, risques, alertes)
+            body = build_html(premier, risques, alertes, fantomes)
             text = (f"{subject}\n\nNavires à risque : {len(risques)}\nAlertes en mer : {len(alertes)}\n\n"
                     f"Détail : {DASHBOARD}\n")
             if args.dry_run:
@@ -165,7 +197,8 @@ def main():
                 return
             if send(subject, body, text):
                 cur.executemany("insert into ops.notifications_envoyees (cle, type) values (%s, %s) on conflict do nothing",
-                                [(r["cle"], "risque") for r in risques] + [(a["cle"], "alerte") for a in alertes])
+                                [(r["cle"], "risque") for r in risques] + [(a["cle"], "alerte") for a in alertes]
+                                + [(f_["cle"], "radar") for f_ in fantomes])
             conn.commit()
     finally:
         conn.close()

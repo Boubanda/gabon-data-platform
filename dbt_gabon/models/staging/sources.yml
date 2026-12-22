@@ -19,3 +19,7 @@ sources:
     tables:
       - name: gfw_events
         description: "Escales (port_visit), coupures AIS (gap), rencontres (encounter), stationnements (loitering)."
+      - name: gfw_sar
+        description: >
+          Détections de navires par radar satellite Sentinel-1 (GFW 4Wings, public-global-sar-presence),
+          par jour et par cellule de 0,01°. matched = true si un signal AIS correspond, false sinon.

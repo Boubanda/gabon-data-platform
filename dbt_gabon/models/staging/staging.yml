@@ -39,3 +39,11 @@ models:
     columns:
       - name: event_id
         tests: [unique, not_null]
+
+  - name: stg_gfw__sar
+    description: "Détections radar Sentinel-1 (GFW), avec ou sans AIS correspondant."
+    columns:
+      - name: detection_id
+        tests: [unique, not_null]
+      - name: nb_detections
+        tests: [not_null]
