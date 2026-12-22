@@ -53,6 +53,11 @@ echo "=== 4/4 dbt build (référentiel, modèles, tests) ==="
 cd dbt_gabon
 dbt build --profiles-dir . --target azure --target-path /tmp/dbt_target --log-path /tmp/dbt_logs
 
+echo "=== 5/5 Alertes par e-mail (nouveautés uniquement) ==="
+cd /app
+# Une panne d'envoi d'e-mail ne doit pas faire échouer le pipeline : les données sont déjà à jour.
+python scripts/notify.py || echo "!!! Envoi des alertes impossible (voir ci-dessus) : à vérifier"
+
 if [ -n "$SOURCES_EN_ECHEC" ]; then
   echo "=== Pipeline terminé SUR LES DONNÉES PRÉCÉDENTES pour :$SOURCES_EN_ECHEC (à surveiller) ==="
   exit 1

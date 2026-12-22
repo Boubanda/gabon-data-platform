@@ -137,9 +137,10 @@ if [ "$STATE" = "Succeeded" ]; then
   fi
   # Les secrets sont rafraîchis à chaque déploiement (sinon un secret mal enregistré reste faux).
   az containerapp job secret set -n "$JOB" -g "$AZ_RG" \
-    --secrets "pg-password=$AZ_PG_PASSWORD" "storage-cs=$AZ_STORAGE_CONNECTION_STRING" "gfw-token=$GFW_TOKEN" --output none
+    --secrets "pg-password=$AZ_PG_PASSWORD" "storage-cs=$AZ_STORAGE_CONNECTION_STRING" "gfw-token=$GFW_TOKEN" "smtp-password=${SMTP_PASSWORD:-non-configure}" --output none
   az containerapp job update -n "$JOB" -g "$AZ_RG" \
-    --set-env-vars "GFW_TOKEN=secretref:gfw-token" --output none
+    --set-env-vars "GFW_TOKEN=secretref:gfw-token" "SMTP_PASSWORD=secretref:smtp-password" \
+                   "SMTP_USER=${SMTP_USER:-}" "NOTIFY_TO=${NOTIFY_TO:-}" --output none
   echo "Secrets du job rafraîchis (PostgreSQL, Data Lake, Global Fishing Watch)."
   echo "Job mis à jour."
 else
@@ -153,11 +154,12 @@ else
       --parallelism 1 --replica-completion-count 1 \
       --image "$ACR.azurecr.io/$TAG" --cpu 0.5 --memory 1.0Gi \
       --mi-user-assigned "$ID_RES" --registry-server "$ACR.azurecr.io" --registry-identity "$ID_RES" \
-      --secrets "pg-password=$AZ_PG_PASSWORD" "storage-cs=$AZ_STORAGE_CONNECTION_STRING" "gfw-token=$GFW_TOKEN" \
+      --secrets "pg-password=$AZ_PG_PASSWORD" "storage-cs=$AZ_STORAGE_CONNECTION_STRING" "gfw-token=$GFW_TOKEN" "smtp-password=${SMTP_PASSWORD:-non-configure}" \
       --env-vars "AZ_PG_SERVER=$AZ_PG_SERVER" "AZ_PG_ADMIN=$AZ_PG_ADMIN" "AZ_PG_DB=$AZ_PG_DB" \
                  "AZ_PG_PASSWORD=secretref:pg-password" \
                  "AZ_STORAGE_CONNECTION_STRING=secretref:storage-cs" \
                  "GFW_TOKEN=secretref:gfw-token" \
+                 "SMTP_PASSWORD=secretref:smtp-password" "SMTP_USER=${SMTP_USER:-}" "NOTIFY_TO=${NOTIFY_TO:-}" \
       --tags projet=gabon-data-platform --output none; then
       CREATED_JOB=1; break
     fi
@@ -173,11 +175,12 @@ else
       --image "$ACR.azurecr.io/$TAG" --cpu 0.5 --memory 1.0Gi \
       --mi-user-assigned "$ID_RES" \
       --registry-server "$ACR.azurecr.io" --registry-username "$ACR_USER" --registry-password "$ACR_PASS" \
-      --secrets "pg-password=$AZ_PG_PASSWORD" "storage-cs=$AZ_STORAGE_CONNECTION_STRING" "gfw-token=$GFW_TOKEN" \
+      --secrets "pg-password=$AZ_PG_PASSWORD" "storage-cs=$AZ_STORAGE_CONNECTION_STRING" "gfw-token=$GFW_TOKEN" "smtp-password=${SMTP_PASSWORD:-non-configure}" \
       --env-vars "AZ_PG_SERVER=$AZ_PG_SERVER" "AZ_PG_ADMIN=$AZ_PG_ADMIN" "AZ_PG_DB=$AZ_PG_DB" \
                  "AZ_PG_PASSWORD=secretref:pg-password" \
                  "AZ_STORAGE_CONNECTION_STRING=secretref:storage-cs" \
                  "GFW_TOKEN=secretref:gfw-token" \
+                 "SMTP_PASSWORD=secretref:smtp-password" "SMTP_USER=${SMTP_USER:-}" "NOTIFY_TO=${NOTIFY_TO:-}" \
       --tags projet=gabon-data-platform --output none
   fi
   echo "Job créé."
