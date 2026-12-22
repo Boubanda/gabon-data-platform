@@ -49,15 +49,28 @@ jobs:
       - name: Connexion au registre d'images
         run: az acr login -n "$ACR"
 
+      - name: Fonction d'envoi avec nouvelles tentatives
+        # Le registre renvoie parfois une erreur réseau passagère (« oauth2/token : EOF ») :
+        # on réessaie jusqu'à 4 fois, en se reconnectant au registre entre deux essais.
+        run: |
+          cat > /tmp/push.sh <<'SH'
+          for i in 1 2 3 4; do
+            docker push "$1" && exit 0
+            echo "Envoi échoué (essai $i/4), reconnexion au registre puis nouvel essai dans $((i * 15)) s..."
+            sleep $((i * 15)); az acr login -n "$ACR" --only-show-errors
+          done
+          exit 1
+          SH
+
       - name: Image du pipeline
         run: |
           docker build --provenance=false --sbom=false -f pipeline.Dockerfile -t "$ACR.azurecr.io/gabon-pipeline:$TAG" .
-          docker push "$ACR.azurecr.io/gabon-pipeline:$TAG"
+          bash /tmp/push.sh "$ACR.azurecr.io/gabon-pipeline:$TAG"
 
       - name: Image du tableau de bord
         run: |
           docker build --provenance=false --sbom=false -t "$ACR.azurecr.io/gabon-dashboard:$TAG" dashboard
-          docker push "$ACR.azurecr.io/gabon-dashboard:$TAG"
+          bash /tmp/push.sh "$ACR.azurecr.io/gabon-dashboard:$TAG"
 
       - name: Mise à jour du job planifié
         run: |

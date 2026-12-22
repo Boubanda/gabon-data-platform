@@ -8,6 +8,11 @@ set -euo pipefail
 source azure/config.env
 
 REPO="Boubanda/gabon-data-platform"
+# GitHub peut émettre le « sujet » du jeton avec les identifiants numériques immuables du compte et du dépôt
+# (repo:Boubanda@<id>/gabon-data-platform@<id>:ref:refs/heads/main). Le sujet exact se lit dans les logs
+# de l'étape « Connexion à Azure » (« Subject Claim ») et se passe via OIDC_SUBJECT.
+SUBJECT="${OIDC_SUBJECT:-repo:$REPO:ref:refs/heads/main}"
+CRED_NAME="${OIDC_CRED_NAME:-github-main}"
 APP_NAME="gh-actions-gabon-data-platform"
 SUB=$(az account show --query id -o tsv)
 TENANT=$(az account show --query tenantId -o tsv)
@@ -28,15 +33,17 @@ fi
 az ad sp show --id "$APP_ID" >/dev/null 2>&1 || az ad sp create --id "$APP_ID" --output none
 SP_OID=$(az ad sp show --id "$APP_ID" --query id -o tsv)
 
-if [ -z "$(az ad app federated-credential list --id "$APP_ID" --query "[?name=='github-main'].name" -o tsv)" ]; then
+if [ -z "$(az ad app federated-credential list --id "$APP_ID" --query "[?name=='$CRED_NAME'].name" -o tsv)" ]; then
   az ad app federated-credential create --id "$APP_ID" --parameters "{
-    \"name\": \"github-main\",
+    \"name\": \"$CRED_NAME\",
     \"issuer\": \"https://token.actions.githubusercontent.com\",
-    \"subject\": \"repo:$REPO:ref:refs/heads/main\",
+    \"subject\": \"$SUBJECT\",
     \"description\": \"GitHub Actions, branche main du depot $REPO\",
     \"audiences\": [\"api://AzureADTokenExchange\"]
   }" --output none
-  echo "Identité fédérée créée (repo:$REPO, branche main)."
+  echo "Identité fédérée « $CRED_NAME » créée (sujet : $SUBJECT)."
+else
+  echo "Identité fédérée « $CRED_NAME » déjà présente."
 fi
 
 RG_ID="/subscriptions/$SUB/resourceGroups/$AZ_RG"
