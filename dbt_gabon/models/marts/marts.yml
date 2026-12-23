@@ -130,3 +130,11 @@ models:
     columns:
       - name: mois
         tests: [unique, not_null]
+
+  - name: dim_plateforme_offshore
+    description: >
+      Plateformes et structures offshore de la ZEE du Gabon (GFW, Sentinel-1/2), avec leur type et leur état
+      (en service si détectée dans les 6 mois précédant la donnée la plus récente).
+    columns:
+      - name: structure_id
+        tests: [unique, not_null]

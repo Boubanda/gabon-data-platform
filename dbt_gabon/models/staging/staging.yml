@@ -47,3 +47,11 @@ models:
         tests: [unique, not_null]
       - name: nb_detections
         tests: [not_null]
+
+  - name: stg_gfw__infra
+    description: "Structures offshore fixes (GFW), hors détections classées bruit."
+    columns:
+      - name: structure_id
+        tests: [unique, not_null]
+      - name: latitude
+        tests: [not_null]

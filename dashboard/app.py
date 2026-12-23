@@ -161,12 +161,22 @@ def load_sar():
     return det, mois
 
 
+@st.cache_data(ttl=3600)
+def load_plateformes():
+    with engine().connect() as c:
+        return pd.read_sql(text("select * from dbt_marts.dim_plateforme_offshore"), c)
+
+
 try:
     visits, alerts, monthly, vessels, ports, density = load()
     try:
         sar, sar_mois = load_sar()
     except Exception:          # radar pas encore ingéré dans cette base
         sar, sar_mois = pd.DataFrame(), pd.DataFrame()
+    try:
+        plateformes = load_plateformes()
+    except Exception:
+        plateformes = pd.DataFrame()
     try:
         risk = load_risk()
     except Exception:          # modèle pas encore construit dans cette base
@@ -340,6 +350,8 @@ with tab_map:
         show_dark = st.checkbox("Navires fantômes (radar, en mer)", value=len(sar) > 0,
                                 help="Détections radar sans AIS, au large : loin des ports, de la côte, "
                                      "des plateformes et des objets fixes.")
+        show_infra = st.checkbox("Plateformes offshore", value=len(plateformes) > 0,
+                                 help="Structures fixes en mer détectées par satellite (Global Fishing Watch).")
         passages = passages_radar(sar)
         choix_passage = None
         if show_dark and passages:
@@ -405,6 +417,21 @@ with tab_map:
                 folium.Marker((r.lat, r.lon), icon=label(f"{LABEL_SHORT.get(nom, nom)} · {esc}", color,
                                                          left=nom in LABEL_LEFT)).add_to(fg)
         fg.add_to(m)
+    if show_infra and len(plateformes):
+        pf = plateformes[plateformes["en_service"]]
+        fg = folium.FeatureGroup(name=f"Plateformes offshore en service ({len(pf)})")
+        for r in pf.itertuples():
+            folium.CircleMarker(
+                (float(r.latitude), float(r.longitude)), radius=3, color="#0f172a", weight=1,
+                fill=True, fill_color="#e2e8f0", fill_opacity=0.95,
+                tooltip=f"Plateforme ({r.type_libelle.lower()})",
+                popup=folium.Popup(f"<div style='font-family:sans-serif;font-size:12px'><b>Structure offshore</b>"
+                                   f"<br/>Type : {r.type_libelle} (confiance {r.confiance})<br/>"
+                                   f"Détectée depuis : {pd.Timestamp(r.premiere_detection):%m/%Y}<br/>"
+                                   f"<span style='color:#64748b'>Sentinel-1/2, © Global Fishing Watch</span></div>",
+                                   max_width=260)
+            ).add_to(fg)
+        fg.add_to(m)
     if show_dark and len(sar):
         dk = sar[sar["priorite_haute"] & sar["date_detection"].between(d1, d2)]
         if isinstance(choix_passage, pd.Timestamp):
@@ -420,11 +447,14 @@ with tab_map:
                 (float(r.latitude), float(r.longitude)), radius=6, color="#ffffff", weight=1.5,
                 fill=True, fill_color="#a855f7", fill_opacity=0.9,
                 tooltip=f"Navire sans AIS (radar) — {r.date_detection:%d/%m/%Y}",
-                popup=folium.Popup(f"<div style='font-family:sans-serif;font-size:12px'><b style='color:#a855f7'>"
-                                   f"Détection radar sans AIS</b><br/>Sentinel-1, {r.date_detection:%d/%m/%Y}<br/>"
-                                   f"À {r.distance_cote_km:.0f} km de la côte, {r.distance_port_km:.0f} km du port le plus proche"
-                                   f"<br/><span style='color:#64748b'>Aucun signal AIS ne correspond : navire qui "
-                                   f"n'émet pas, ou petite embarcation sans AIS.</span></div>", max_width=280)
+                popup=folium.Popup(
+                    f"<div style='font-family:sans-serif;font-size:12px'><b style='color:#a855f7'>"
+                    f"Détection radar sans AIS</b><br/>Sentinel-1, {r.date_detection:%d/%m/%Y}<br/>"
+                    f"À {r.distance_cote_km:.0f} km de la côte, {r.distance_port_km:.0f} km du port le plus proche"
+                    + (f", {r.distance_plateforme_km:.0f} km de la plateforme la plus proche"
+                       if pd.notna(r.distance_plateforme_km) else "")
+                    + "<br/><span style='color:#64748b'>Aucun signal AIS ne correspond : navire qui "
+                      "n'émet pas, ou petite embarcation sans AIS.</span></div>", max_width=280)
             ).add_to(fg)
         fg.add_to(m)
     for t in alert_types:
@@ -566,7 +596,8 @@ with tab_radar:
         dk = sp[sp["priorite_haute"]].sort_values("date_detection", ascending=False)
         st.dataframe(pd.DataFrame({
             "Date": dk["date_detection"], "Latitude": dk["latitude"], "Longitude": dk["longitude"],
-            "Distance à la côte (km)": dk["distance_cote_km"], "Port le plus proche (km)": dk["distance_port_km"]}),
+            "Distance à la côte (km)": dk["distance_cote_km"], "Port le plus proche (km)": dk["distance_port_km"],
+            "Plateforme la plus proche (km)": dk["distance_plateforme_km"]}),
             hide_index=True, use_container_width=True, height=300,
             column_config={"_index": None, "Date": st.column_config.DateColumn(format="DD/MM/YYYY")})
         with st.expander("ℹ️  Comment lire ces détections radar ?"):
@@ -580,7 +611,7 @@ nuages. Global Fishing Watch compare chaque détection aux positions **AIS** du 
 | **Zone portuaire** | sans AIS, à moins de 15 km d'un port : pirogues, barges, remorqueurs (souvent non équipés) |
 | **Bande côtière** | sans AIS, à moins de 20 km de la côte : pêche artisanale, non soumise à l'AIS |
 | **Objet fixe probable** | sans AIS, détecté dans un rayon de ~2 km au moins 10 jours : barge amarrée, épave, structure |
-| **Zone offshore** | sans AIS, dans une zone de desserte des plateformes pétrolières |
+| **Zone offshore** | sans AIS, à moins de 10 km d'une plateforme pétrolière (ravitailleurs, remorqueurs, barges) |
 | **En mer** | sans AIS et loin de tout cela : **navire « fantôme » potentiel**, à examiner en priorité |
 
 **Taux d'opacité au large** : part des détections radar sans AIS correspondant, hors ports et bande côtière
@@ -651,7 +682,8 @@ Score de **0 à 100** par navire, sur les 365 derniers jours, dans la ZEE du Gab
 | Identité | 5 pts si le navire n'a pas de nom | 5 |
 
 **Zones offshore habituelles** : cellules d'environ 11 km où au moins 5 navires de service différents stationnent
-(desserte des plateformes pétrolières). Y stationner est normal et ne compte pas.
+(desserte des plateformes pétrolières), plus un rayon de 10 km autour de chaque plateforme réelle détectée par
+satellite (Global Fishing Watch). Y stationner est normal et ne compte pas.
 
 **Niveaux** : faible < 15 ≤ modéré < 35 ≤ élevé < 60 ≤ critique. Le total est plafonné à 100.
 

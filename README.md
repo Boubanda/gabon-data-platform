@@ -300,6 +300,40 @@ pour un agent de surveillance, pas une preuve d'infraction.
 Tests : score borné 0-100, plafonds de chaque composante, niveaux valides, unicité, relation avec `dim_vessel`.
 Le tableau de bord a un onglet **🎯 Risque navires** et affiche le score dans chaque fiche navire.
 
+## Radar satellite : navires sans AIS (« navires fantômes »)
+
+L'AIS est déclaratif : un navire peut l'éteindre. Le radar Sentinel-1 voit les coques de jour comme de nuit,
+à travers les nuages. Global Fishing Watch croise chaque détection radar avec les positions AIS du même moment.
+
+| Étape | Détail |
+|---|---|
+| Ingestion | `scripts/ingest_gfw.py` : API 4Wings, `public-global-sar-presence`, détections avec et sans AIS, 12 mois, ZEE officielle du Gabon (région 8476) |
+| Plateformes | `scripts/ingest_gfw_infra.py` : API Bulk Download, `public-fixed-infrastructure-data` (Paolo et al.), structures fixes Sentinel-1/2, regroupées par structure (≈ 200 plateformes pétrolières) |
+| dbt | `stg_gfw__sar`, `stg_gfw__infra`, `cote_gabon` (seed, trait de côte), `dim_plateforme_offshore`, `fct_sar_detection`, `agg_sar_mensuel` |
+| Tableau de bord | onglet 🛰️ Radar, couches « Navires fantômes » et « Plateformes offshore » sur la carte |
+| Alertes | nouvelles détections « En mer » dans l'e-mail quotidien |
+
+**Tri des détections sans AIS** (`fct_sar_detection`), de la plus probable à la plus suspecte :
+
+| Catégorie | Règle | Interprétation |
+|---|---|---|
+| Zone portuaire | < 15 km d'un port | pirogues, barges, remorqueurs |
+| Bande côtière | < 20 km de la côte | pêche artisanale, non soumise à l'AIS |
+| Objet fixe probable | même endroit (~2 km) au moins 10 jours | barge amarrée, épave, structure |
+| Zone offshore | < 10 km d'une plateforme | navires de service pétrolier |
+| **En mer** | tout le reste | **navire « fantôme » potentiel, priorité haute** |
+
+Deux détections sans AIS à moins de ~2 km le même jour comptent pour un seul objet. Les seuils sont des
+variables dbt (`sar_km_port`, `sar_km_cote`, `sar_km_plateforme`).
+
+**Indicateurs** : détections « En mer » au dernier passage et en cumul sur la période, et **taux d'opacité au
+large** (part des détections sans AIS hors ports et bande côtière). Le satellite passe tous les 2 à 3 jours :
+le cumul additionne toutes les images, un même navire peut y compter plusieurs fois.
+
+**Limites** : un navire sans AIS n'est pas forcément illégal (petits navires non équipés) ; c'est un signal à
+recouper. Les détections radar arrivent avec ~5 jours de décalage, les plateformes avec ~3 mois.
+Sources : © Global Fishing Watch, données Copernicus Sentinel-1/2.
+
 ## CI/CD : GitHub Actions
 
 Chaque `git push` déclenche toute la chaîne, sans commande manuelle :

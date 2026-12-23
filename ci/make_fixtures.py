@@ -64,3 +64,8 @@ if Path("data/gfw_sar.csv").exists():
     rec = [r for r in rows if r[m] == "False" and cnt[(r[la], r[lo])] >= 10]
     rest = [r for r in rows if not (r[m] == "False" and cnt[(r[la], r[lo])] >= 10)]
     write("gfw_sar.csv", h, rec + random.sample(rest, min(350, len(rest))))
+
+# Plateformes : peu de lignes, on garde tout
+if Path("data/gfw_infra.csv").exists():
+    h, rows = read("data/gfw_infra.csv")
+    write("gfw_infra.csv", h, rows)

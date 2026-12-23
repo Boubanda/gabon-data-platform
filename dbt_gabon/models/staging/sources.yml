@@ -23,3 +23,8 @@ sources:
         description: >
           Détections de navires par radar satellite Sentinel-1 (GFW 4Wings, public-global-sar-presence),
           par jour et par cellule de 0,01°. matched = true si un signal AIS correspond, false sinon.
+      - name: gfw_infra
+        description: >
+          Structures offshore fixes détectées par Sentinel-1 / Sentinel-2 et classées par apprentissage profond
+          (oil, wind, unknown, noise), API Bulk Download de GFW (public-fixed-infrastructure-data, Paolo et al.).
+          Une ligne par structure, position médiane de ses détections.

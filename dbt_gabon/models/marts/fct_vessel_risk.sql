@@ -47,6 +47,13 @@ stationnements as (
     left join zones_offshore z on floor(l.latitude * 10) = z.cy and floor(l.longitude * 10) = z.cx
     where l.event_type = 'loitering' and l.duree_h > 24 and coalesce(l.distance_port_km, 0) > 5
       and z.cy is null
+      -- ni à moins de 10 km d'une plateforme réelle (GFW) : la desserte d'une plateforme est normale
+      and not exists (
+          select 1 from {{ ref('dim_plateforme_offshore') }} p
+          where abs(p.latitude - l.latitude) < 0.1 and abs(p.longitude - l.longitude) < 0.1
+            and 111.2 * sqrt(power(p.latitude - l.latitude, 2)
+                             + power((p.longitude - l.longitude) * cos(radians(l.latitude)), 2))
+                < {{ var('sar_km_plateforme', 10) }})
     group by 1
 ),
 
