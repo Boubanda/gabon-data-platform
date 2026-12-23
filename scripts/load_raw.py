@@ -24,6 +24,7 @@ TABLES = {
     "gfw_events": Path("data/gfw_events.csv"),          # Global Fishing Watch (payload JSON)
     "gfw_sar": Path("data/gfw_sar.csv"),                # détections radar Sentinel-1 (avec / sans AIS)
     "gfw_infra": Path("data/gfw_infra.csv"),            # plateformes et structures offshore fixes
+    "gfw_identity": Path("data/gfw_identity.csv"),      # identité des navires (API Vessels, registres)
 }
 MIN_ROWS = 15000      # en dessous : source incomplète
 MAX_AGE_DAYS = 14     # au-delà : données trop anciennes

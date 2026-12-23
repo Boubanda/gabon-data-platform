@@ -30,7 +30,7 @@ models:
           - not_null
           - accepted_values:
               arguments:
-                values: ['port_visit', 'gap', 'encounter', 'loitering']
+                values: ['port_visit', 'gap', 'encounter', 'loitering', 'fishing']
       - name: vessel_id
         tests: [not_null]
 
@@ -55,3 +55,9 @@ models:
         tests: [unique, not_null]
       - name: latitude
         tests: [not_null]
+
+  - name: stg_gfw__identity
+    description: "Identité des navires (API Vessels GFW), une ligne par identifiant GFW."
+    columns:
+      - name: vessel_id
+        tests: [unique, not_null]

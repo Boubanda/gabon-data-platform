@@ -28,3 +28,8 @@ sources:
           Structures offshore fixes détectées par Sentinel-1 / Sentinel-2 et classées par apprentissage profond
           (oil, wind, unknown, noise), API Bulk Download de GFW (public-fixed-infrastructure-data, Paolo et al.).
           Une ligne par structure, position médiane de ses détections.
+      - name: gfw_identity
+        description: >
+          Identité des navires (API Vessels de GFW, public-global-vessel-identity) : une ligne par vessel_id,
+          groupe_id = identifiant commun quand GFW regroupe plusieurs identités AIS d'un même navire ; IMO,
+          indicatif, registres, propriétaires, autorisations publiques de pêche, liste INN.

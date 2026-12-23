@@ -34,6 +34,7 @@ DATASETS = [
     "public-global-gaps-events:latest",
     "public-global-encounters-events:latest",
     "public-global-loitering-events:latest",
+    "public-global-fishing-events:latest",      # pêche apparente (navires de pêche AIS)
 ]
 PAGE = 200
 OUT = Path("data/gfw_events.csv")

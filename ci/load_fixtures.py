@@ -16,6 +16,7 @@ TABLES = {
     "gfw_events": FIXTURES / "gfw_events.csv",
     "gfw_sar": FIXTURES / "gfw_sar.csv",
     "gfw_infra": FIXTURES / "gfw_infra.csv",
+    "gfw_identity": FIXTURES / "gfw_identity.csv",
 }
 
 conn = connect()

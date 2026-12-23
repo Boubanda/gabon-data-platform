@@ -72,7 +72,7 @@ models:
         tests:
           - accepted_values:
               arguments:
-                values: ['coupure_ais', 'rencontre_en_mer', 'stationnement_prolonge']
+                values: ['coupure_ais', 'rencontre_en_mer', 'stationnement_prolonge', 'peche_zone_interdite']
       - name: vessel_id
         tests:
           - relationships:
@@ -138,3 +138,38 @@ models:
     columns:
       - name: structure_id
         tests: [unique, not_null]
+
+  - name: fct_peche_aire_protegee
+    description: >
+      Pêche apparente (GFW) dans les aires marines protégées, une ligne par événement et par aire, avec le
+      régime de pêche de l'aire (Interdite / Réglementée / Hors Gabon) et le statut d'autorisation publique.
+    columns:
+      - name: peche_aire_id
+        tests: [unique, not_null]
+      - name: mpa_id
+        tests:
+          - relationships:
+              arguments:
+                to: ref('aires_marines_protegees')
+                field: mpa_id
+              config:
+                severity: warn
+
+  - name: dim_navire_identite
+    description: >
+      Relie chaque identifiant GFW (vessel_id) au navire réel (navire_id) : regroupement GFW (API Vessels)
+      puis identités au même MMSI sans noms contradictoires. vessel_id_principal = identité de référence.
+      Informations de registre : IMO, indicatif, registres, propriétaires, autorisations publiques, liste INN.
+    columns:
+      - name: vessel_id
+        tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_vessel')
+                field: vessel_id
+      - name: navire_id
+        tests: [not_null]
+      - name: vessel_id_principal
+        tests: [not_null]

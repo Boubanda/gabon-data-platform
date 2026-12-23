@@ -33,3 +33,23 @@ seeds:
         tests: [not_null]
       - name: longitude
         tests: [not_null]
+
+  - name: aires_marines_protegees
+    description: >
+      Aires marines protégées (AMP) traversées par les événements GFW dans la zone du Gabon (identifiants WDPA,
+      noms via l'API Regions de GFW). Le régime de pêche n'est pas renseigné dans la base mondiale pour le
+      Gabon : il est repris ici du décret n°00161/PR du 1er juin 2017 (parcs marins : pêche industrielle et
+      artisanale interdite ; réserves aquatiques : pêche encadrée). Le Parc marin de l'île Mbanié est classé
+      « Hors Gabon » depuis l'arrêt de la CIJ du 19 mai 2025. À compléter si une nouvelle AMP apparaît
+      (scripts/ingest_gfw_mpa.py liste celles traversées par les événements).
+    config:
+      column_types:
+        mpa_id: text
+    columns:
+      - name: mpa_id
+        tests: [unique, not_null]
+      - name: regime_peche
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['Interdite', 'Réglementée', 'Hors Gabon']

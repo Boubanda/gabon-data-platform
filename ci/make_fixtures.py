@@ -53,6 +53,11 @@ for r in rows:
 sample = by.get("gap", []) + by.get("encounter", [])
 sample += random.sample(by.get("port_visit", []), min(300, len(by.get("port_visit", []))))
 sample += random.sample(by.get("loitering", []), min(150, len(by.get("loitering", []))))
+# Pêche : tous les événements dans une aire marine protégée (alertes « pêche en zone interdite ») + 100 au hasard
+peche = by.get("fishing", [])
+pi = h.index("payload")
+dans_amp = [r for r in peche if '"mpa":[]' not in r[pi].replace(" ", "")]
+sample += dans_amp + random.sample([r for r in peche if r not in dans_amp], min(100, len(peche) - len(dans_amp)))
 write("gfw_events.csv", h, sample)
 
 # Radar : cellules récurrentes (objets fixes) + 350 détections au hasard
@@ -69,3 +74,8 @@ if Path("data/gfw_sar.csv").exists():
 if Path("data/gfw_infra.csv").exists():
     h, rows = read("data/gfw_infra.csv")
     write("gfw_infra.csv", h, rows)
+
+# Identité des navires : une ligne par navire, on garde tout
+if Path("data/gfw_identity.csv").exists():
+    h, rows = read("data/gfw_identity.csv")
+    write("gfw_identity.csv", h, rows)

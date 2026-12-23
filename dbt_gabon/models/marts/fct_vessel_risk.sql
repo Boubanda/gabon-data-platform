@@ -13,9 +13,31 @@
 --   Stationnements inhabituels       5 pts par stationnement > 24 h hors des zones offshore
 --                                    habituelles (voir zones_offshore)                         15
 --   Pavillon                         10 pts si pavillon inconnu, 5 si pavillon de complaisance 10
---   Identité                         5 pts si le navire n'a pas de nom                          5
+--   Pêche en zone interdite          15 pts au 1er épisode (parc marin, parc national), +1 par
+--                                    épisode suivant                                            25
+--   Identité                         5 pts si le navire n'a pas de nom, 5 si navire de pêche
+--                                    sans aucune autorisation publique (registres GFW), 5 si
+--                                    son MMSI est émis sous plusieurs noms                      15
+-- (version 3) Le score est calculé par NAVIRE RÉEL : les identifiants GFW d'un même navire sont regroupés
+-- (dim_navire_identite) et tous ses événements sont rattachés à son identité principale (vessel_id).
 with e as (
-    select * from {{ ref('stg_gfw__events') }} where in_zee_gabon
+    select ni.vessel_id_principal as vessel_id, s.event_type, s.type_navire, s.payload, s.duree_h,
+           s.latitude, s.longitude, s.distance_port_km
+    from {{ ref('stg_gfw__events') }} s
+    join {{ ref('dim_navire_identite') }} ni on ni.vessel_id = s.vessel_id
+    where s.in_zee_gabon
+),
+
+identite as (
+    select navire_id,
+           max(nb_identites)                                    as nb_identites,
+           bool_or(mmsi_noms_differents)                        as mmsi_noms_differents,
+           coalesce(max(nb_autorisations), 0)                   as nb_autorisations,
+           coalesce(max(nb_registres), 0)                       as nb_registres,
+           bool_or(coalesce(liste_inn, false))                  as liste_inn,
+           max(imo)                                             as imo
+    from {{ ref('dim_navire_identite') }}
+    group by 1
 ),
 
 -- Zones offshore « habituelles » : voir le modèle ref_zones_offshore.
@@ -57,6 +79,16 @@ stationnements as (
     group by 1
 ),
 
+-- Pêche dans une aire où elle est interdite (parc marin, parc national)
+peche_interdite as (
+    select ni.vessel_id_principal as vessel_id, count(*) as nb_peches_interdites,
+           string_agg(distinct a.detail, ', ') as aires_interdites
+    from {{ ref('fct_maritime_alert') }} a
+    join {{ ref('dim_navire_identite') }} ni on ni.vessel_id = a.vessel_id
+    where a.type_alerte = 'peche_zone_interdite'
+    group by 1
+),
+
 points as (
     select
         v.vessel_id, v.nom_navire, v.mmsi, v.pavillon, v.categorie_navire,
@@ -72,24 +104,35 @@ points as (
                   + 5 * (coalesce(r.nb_rencontres, 0) - coalesce(r.nb_rencontres_transporteur, 0)))
           + case when r.peche_sans_autorisation then 10 else 0 end as pts_rencontres,
         least(15, 5 * coalesce(s.nb_stationnements, 0)) as pts_stationnements,
+        coalesce(pi.nb_peches_interdites, 0) as nb_peches_interdites,
+        pi.aires_interdites,
+        case when coalesce(pi.nb_peches_interdites, 0) = 0 then 0
+             else least(25, 15 + (pi.nb_peches_interdites - 1)) end as pts_aires_protegees,
         case when v.pavillon is null then 10 when pc.iso3 is not null then 5 else 0 end as pts_pavillon,
-        case when v.nom_navire is null then 5 else 0 end as pts_identite,
+        least(15, case when v.nom_navire is null then 5 else 0 end
+                  + case when v.type_navire = 'fishing' and idt.nb_autorisations = 0 then 5 else 0 end
+                  + case when idt.mmsi_noms_differents then 5 else 0 end) as pts_identite,
+        ni.navire_id, idt.nb_identites, idt.imo, idt.nb_registres, idt.nb_autorisations, idt.liste_inn,
+        idt.mmsi_noms_differents, v.type_navire as type_navire_gfw,
         c.h_coupures, c.max_coupure_h, s.h_stationnements
     from {{ ref('dim_vessel') }} v
-    left join coupures c using (vessel_id)
-    left join rencontres r using (vessel_id)
-    left join stationnements s using (vessel_id)
+    join {{ ref('dim_navire_identite') }} ni on ni.vessel_id = v.vessel_id and ni.vessel_id = ni.vessel_id_principal
+    join identite idt on idt.navire_id = ni.navire_id
+    left join coupures c on c.vessel_id = v.vessel_id
+    left join rencontres r on r.vessel_id = v.vessel_id
+    left join stationnements s on s.vessel_id = v.vessel_id
+    left join peche_interdite pi on pi.vessel_id = v.vessel_id
     left join {{ ref('pavillons_complaisance') }} pc on pc.iso3 = v.pavillon
     where v.type_navire <> 'gear'              -- balises de filets : pas des navires
 )
 
 select
     *,
-    least(100, pts_coupures + pts_rencontres + pts_stationnements + pts_pavillon + pts_identite) as score_risque,
+    least(100, pts_coupures + pts_rencontres + pts_stationnements + pts_aires_protegees + pts_pavillon + pts_identite) as score_risque,
     case
-        when least(100, pts_coupures + pts_rencontres + pts_stationnements + pts_pavillon + pts_identite) >= 60 then 'Critique'
-        when least(100, pts_coupures + pts_rencontres + pts_stationnements + pts_pavillon + pts_identite) >= 35 then 'Élevé'
-        when least(100, pts_coupures + pts_rencontres + pts_stationnements + pts_pavillon + pts_identite) >= 15 then 'Modéré'
+        when least(100, pts_coupures + pts_rencontres + pts_stationnements + pts_aires_protegees + pts_pavillon + pts_identite) >= 60 then 'Critique'
+        when least(100, pts_coupures + pts_rencontres + pts_stationnements + pts_aires_protegees + pts_pavillon + pts_identite) >= 35 then 'Élevé'
+        when least(100, pts_coupures + pts_rencontres + pts_stationnements + pts_aires_protegees + pts_pavillon + pts_identite) >= 15 then 'Modéré'
         else 'Faible'
     end as niveau_risque,
     concat_ws(' · ',
@@ -99,8 +142,14 @@ select
         case when nb_rencontres > nb_rencontres_transporteur
              then (nb_rencontres - nb_rencontres_transporteur) || ' rencontre(s) entre navires de pêche' end,
         case when peche_sans_autorisation then 'pêche sans autorisation publique correspondante' end,
+        case when nb_peches_interdites > 0
+             then nb_peches_interdites || ' épisode(s) de pêche en zone interdite (' || aires_interdites || ')' end,
         case when nb_stationnements > 0 then nb_stationnements || ' stationnement(s) hors zones offshore' end,
         case when pts_pavillon = 10 then 'pavillon inconnu' when pts_pavillon = 5 then 'pavillon de complaisance (' || pavillon || ')' end,
-        case when pts_identite > 0 then 'navire sans nom' end
+        case when nom_navire is null then 'navire sans nom' end,
+        case when type_navire_gfw = 'fishing' and nb_autorisations = 0
+             then 'navire de pêche sans autorisation publique connue' end,
+        case when mmsi_noms_differents then 'MMSI émis sous plusieurs noms' end,
+        case when nb_identites > 1 then nb_identites || ' identités AIS regroupées' end
     ) as motifs
 from points

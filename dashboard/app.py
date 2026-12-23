@@ -28,6 +28,7 @@ ALERTS = {  # code -> (libellé, couleur)
     "coupure_ais": ("Coupure AIS", "#ef4444"),
     "rencontre_en_mer": ("Rencontre en mer", "#f59e0b"),
     "stationnement_prolonge": ("Stationnement prolongé", "#3b82f6"),
+    "peche_zone_interdite": ("Pêche en zone interdite", "#ec4899"),
 }
 ZONE_COLORS = {"Port-Gentil": "#14b8a6", "Libreville-Owendo": "#38bdf8",
                "Terminaux pétroliers sud": "#f59e0b", "Terminaux pétroliers offshore": "#a78bfa"}
@@ -161,6 +162,20 @@ def load_sar():
     return det, mois
 
 
+@st.cache_data(ttl=900)
+def load_identite():
+    with engine().connect() as c:
+        return pd.read_sql(text("select * from dbt_marts.dim_navire_identite"), c)
+
+
+@st.cache_data(ttl=900)
+def load_amp():
+    with engine().connect() as c:
+        df = pd.read_sql(text("select * from dbt_marts.fct_peche_aire_protegee"), c)
+    df["debut"] = pd.to_datetime(df["debut"], utc=True).dt.tz_convert(None)
+    return df
+
+
 @st.cache_data(ttl=3600)
 def load_plateformes():
     with engine().connect() as c:
@@ -177,6 +192,14 @@ try:
         plateformes = load_plateformes()
     except Exception:
         plateformes = pd.DataFrame()
+    try:
+        amp = load_amp()
+    except Exception:
+        amp = pd.DataFrame()
+    try:
+        identite = load_identite()
+    except Exception:
+        identite = pd.DataFrame()
     try:
         risk = load_risk()
     except Exception:          # modèle pas encore construit dans cette base
@@ -330,6 +353,8 @@ def label(text_, color, left=False):
 def alert_popup(r):
     dist = f"{r.distance_cote_km:.0f}" if pd.notna(r.distance_cote_km) else "?"
     autre = f"<br/>Navire rencontré : <b>{r.nom_navire_rencontre}</b>" if pd.notna(r.nom_navire_rencontre) else ""
+    if r.type_alerte == "peche_zone_interdite" and pd.notna(r.detail):
+        autre = f"<br/>Aire protégée : <b>{r.detail}</b><br/><span style='color:#64748b'>Pêche apparente (GFW), à vérifier</span>"
     return (f"<div style='font-family:sans-serif;font-size:12px;min-width:220px'>"
             f"<b style='color:{ALERTS[r.type_alerte][1]}'>{r.type_libelle}</b><br/>"
             f"<b>{r.nom_navire}</b> · {r.pavillon or '?'} · MMSI {r.mmsi}<br/>{r.categorie_navire}<br/>"
@@ -362,7 +387,7 @@ with tab_map:
                 + (" (dernier)" if x == passages[0] else ""),
                 help="Le satellite radar prend une « photo » tous les 2 à 3 jours environ. Par défaut : "
                      "la plus récente. « Cumul » superpose toutes les photos de la période.")
-        alert_types = st.multiselect("Alertes", list(ALERTS), default=["coupure_ais", "rencontre_en_mer"],
+        alert_types = st.multiselect("Alertes", list(ALERTS), default=["coupure_ais", "rencontre_en_mer", "peche_zone_interdite"],
                                      format_func=lambda t: ALERTS[t][0])
         st.markdown("<span class='note'>Cliquez sur un port ou une alerte pour le détail. "
                     "Le sélecteur en haut à droite de la carte active ou masque chaque couche.</span>",
@@ -427,7 +452,10 @@ with tab_map:
                 tooltip=f"Plateforme ({r.type_libelle.lower()})",
                 popup=folium.Popup(f"<div style='font-family:sans-serif;font-size:12px'><b>Structure offshore</b>"
                                    f"<br/>Type : {r.type_libelle} (confiance {r.confiance})<br/>"
-                                   f"Détectée depuis : {pd.Timestamp(r.premiere_detection):%m/%Y}<br/>"
+                                   + (f"En place avant 2017 (début des images satellite)<br/>"
+                                      if pd.Timestamp(r.premiere_detection) <= pd.Timestamp("2017-01-31")
+                                      else f"Apparue en {pd.Timestamp(r.premiere_detection):%m/%Y}<br/>")
+                                   + f"Détections satellite : {r.nb_detections}<br/>"
                                    f"<span style='color:#64748b'>Sentinel-1/2, © Global Fishing Watch</span></div>",
                                    max_width=260)
             ).add_to(fg)
@@ -553,6 +581,32 @@ with tab_alerts:
     st.download_button("⬇️ Exporter le journal (CSV)", journal.to_csv(index=False).encode("utf-8"),
                        "alertes_zee_gabon.csv", "text/csv")
 
+    if len(amp):
+        st.markdown("<div class='section'>Pêche dans les aires marines protégées</div>", unsafe_allow_html=True)
+        ap_ = amp[amp["debut"].between(d1, d2) & (amp["regime_peche"] != "Hors Gabon")]
+        c1, c2 = st.columns([3, 2])
+        with c1:
+            pa = (ap_.groupby(["nom_aire", "regime_peche"])["event_id"].nunique()
+                     .reset_index(name="episodes").sort_values("episodes"))
+            fig = px.bar(pa, x="episodes", y="nom_aire", color="regime_peche", orientation="h",
+                         color_discrete_map={"Interdite": "#ec4899", "Réglementée": "#94a3b8"},
+                         labels={"episodes": "Épisodes de pêche apparente", "nom_aire": "", "regime_peche": "Pêche"})
+            st.plotly_chart(plot_style(fig, 380), use_container_width=True)
+        with c2:
+            pn = (ap_[ap_["regime_peche"] == "Interdite"]
+                  .groupby(["nom_navire", "pavillon"], dropna=False)
+                  .agg(episodes=("event_id", "nunique"), heures=("duree_h", "sum"),
+                       aires=("nom_aire", lambda x: ", ".join(sorted(set(x)))))
+                  .sort_values("episodes", ascending=False).reset_index())
+            st.dataframe(pn, hide_index=True, use_container_width=True, height=380, column_config={
+                "_index": None, "nom_navire": "Navire", "pavillon": "Pavillon",
+                "episodes": st.column_config.NumberColumn("Épisodes en zone interdite", format="%d"),
+                "heures": st.column_config.NumberColumn("Heures", format="%.0f"), "aires": "Aires"})
+        st.caption("Régime de pêche : décret n°00161/PR du 1er juin 2017 (parcs marins : pêche industrielle et "
+                   "artisanale interdite ; réserves aquatiques : pêche encadrée) ; Parc national de Mayumba : pêche "
+                   "interdite dans sa partie marine. Pêche « apparente » estimée par Global Fishing Watch à partir "
+                   "de l'AIS : signal à vérifier par les autorités, pas une preuve d'infraction.")
+
 # ------------------------------------------------------------------ radar
 with tab_radar:
     if not len(sar):
@@ -653,9 +707,11 @@ with tab_risk:
             st.markdown("<div class='section'>Origine des points (navires signalés)</div>", unsafe_allow_html=True)
             sig = rk[rk["score_risque"] >= 15]      # sinon les 5 pts de pavillon des 900 navires « faibles » écrasent tout
             parts = pd.DataFrame({
-                "composante": ["Coupures AIS", "Rencontres en mer", "Stationnements inhabituels", "Pavillon", "Identité"],
-                "points": [sig["pts_coupures"].sum(), sig["pts_rencontres"].sum(), sig["pts_stationnements"].sum(),
-                           sig["pts_pavillon"].sum(), sig["pts_identite"].sum()]})
+                "composante": ["Coupures AIS", "Rencontres en mer", "Pêche en zone interdite",
+                               "Stationnements inhabituels", "Pavillon", "Identité"],
+                "points": [sig["pts_coupures"].sum(), sig["pts_rencontres"].sum(),
+                           sig["pts_aires_protegees"].sum() if "pts_aires_protegees" in sig else 0,
+                           sig["pts_stationnements"].sum(), sig["pts_pavillon"].sum(), sig["pts_identite"].sum()]})
             fig = px.bar(parts.sort_values("points"), x="points", y="composante", orientation="h",
                          color_discrete_sequence=[TEAL], labels={"points": "Points cumulés", "composante": ""})
             fig = plot_style(fig, 230)
@@ -677,9 +733,10 @@ Score de **0 à 100** par navire, sur les 365 derniers jours, dans la ZEE du Gab
 |---|---|---|
 | Coupures AIS volontaires | 10 pts la 1re, +5 par coupure suivante (max 30), +1 pt par 24 h de coupure cumulées (max 10) | 40 |
 | Rencontres en mer | 20 pts si un transporteur frigorifique est impliqué (transbordement possible), 5 pts entre navires de pêche (pêche en bœuf probable), max 30 ; +10 si navire de pêche sans autorisation publique correspondante | 40 |
+| Pêche en zone interdite | 15 pts au 1er épisode de pêche apparente dans un parc marin ou un parc national, +1 par épisode suivant | 25 |
 | Stationnements inhabituels | 5 pts par stationnement > 24 h **hors des zones offshore habituelles** | 15 |
 | Pavillon | 10 pts si inconnu, 5 si pavillon de complaisance (liste ITF) | 10 |
-| Identité | 5 pts si le navire n'a pas de nom | 5 |
+| Identité | 5 pts si le navire n'a pas de nom, 5 si navire de pêche sans aucune autorisation publique connue (registres GFW), 5 si son MMSI est émis sous plusieurs noms | 15 |
 
 **Zones offshore habituelles** : cellules d'environ 11 km où au moins 5 navires de service différents stationnent
 (desserte des plateformes pétrolières), plus un rayon de 10 km autour de chaque plateforme réelle détectée par
@@ -697,14 +754,21 @@ pavillon de complaisance est courant dans la marine marchande légale (Panama, L
 
 # ------------------------------------------------------------------ fiche navire
 with tab_vessel:
-    counts = pd.concat([visits["vessel_id"], alerts["vessel_id"]]).value_counts().rename("n")
+    # Un navire réel peut avoir plusieurs identifiants GFW : on les regroupe (dim_navire_identite).
+    if len(identite):
+        vers_principal = identite.set_index("vessel_id")["vessel_id_principal"]
+    else:
+        vers_principal = pd.Series(vessels["vessel_id"].values, index=vessels["vessel_id"])
+    counts = (pd.concat([visits["vessel_id"], alerts["vessel_id"]]).map(vers_principal)
+                .value_counts().rename("n"))
     vv = vessels.merge(counts, left_on="vessel_id", right_index=True).sort_values("n", ascending=False)
     vv["libelle"] = (vv["nom_navire"] + "  ·  " + vv["pavillon"].fillna("?") + "  ·  MMSI "
                      + vv["mmsi"].astype(str) + "  ·  " + vv["categorie_navire"])
     choix = st.selectbox("Rechercher un navire (nom, pavillon ou MMSI)", vv["libelle"], index=0)
     nav = vv[vv["libelle"] == choix].iloc[0]
-    hv = visits[visits["vessel_id"] == nav.vessel_id].sort_values("debut")
-    ha = alerts[alerts["vessel_id"] == nav.vessel_id].sort_values("debut")
+    ids_nav = vers_principal[vers_principal == nav.vessel_id].index.tolist() or [nav.vessel_id]
+    hv = visits[visits["vessel_id"].isin(ids_nav)].sort_values("debut")
+    ha = alerts[alerts["vessel_id"].isin(ids_nav)].sort_values("debut")
     k = st.columns(5)
     kpi(k[0], "Escales au Gabon", len(hv))
     kpi(k[1], "Ports fréquentés", hv["gfw_port_id"].nunique())
@@ -718,6 +782,24 @@ with tab_vessel:
                       f"<div class='dlt' style='color:{NIVEAUX[niv]}'>{niv}</div></div>", unsafe_allow_html=True)
         if rv.iloc[0]["motifs"]:
             st.caption(f"Motifs : {rv.iloc[0]['motifs']}")
+    if len(identite):
+        idn = identite[identite["vessel_id"].isin(ids_nav)]
+        r0 = idn.iloc[0] if len(idn) else None
+        if r0 is not None:
+            def val(x, defaut="—"):
+                return defaut if pd.isna(x) or x in ("", None) else x
+            noms = sorted({n for n in idn["nom_navire"].dropna()}) or ["(sans nom)"]
+            autor = (f"{int(r0.nb_autorisations)} ({val(r0.sources_autorisations)})"
+                     if pd.notna(r0.nb_autorisations) and r0.nb_autorisations > 0 else "aucune publique connue")
+            st.markdown(
+                f"<div class='note'>🪪 <b>Identité</b> — IMO {val(r0.imo)} · indicatif {val(r0.indicatif)} · "
+                f"engin {str(val(r0.engin)).lower()} · registres : {val(r0.sources_registres, 'aucun')} · "
+                f"autorisations de pêche : {autor}"
+                + (" · ⚠️ <b>inscrit sur une liste INN</b>" if r0.liste_inn else "")
+                + (f"<br/>{len(idn)} identités AIS regroupées ({r0.methode_regroupement.lower()}) : {', '.join(noms)}"
+                   if len(idn) > 1 else "")
+                + ("<br/>⚠️ Ce MMSI est aussi émis sous un autre nom" if idn["mmsi_noms_differents"].any() else "")
+                + "</div>", unsafe_allow_html=True)
     else:
         kpi(k[4], "Dernière escale", 0, fmt="", suffix=f"{hv['debut'].max():%d/%m/%Y}" if len(hv) else "—")
     st.write("")

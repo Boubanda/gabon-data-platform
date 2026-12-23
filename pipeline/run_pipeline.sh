@@ -43,7 +43,7 @@ ingest_source portwatch python scripts/ingest_portwatch.py --country GAB
 if [ -n "${GFW_TOKEN:-}" ]; then
   # Événements AIS + radar, puis plateformes offshore (non bloquant : en cas d'échec, la dernière
   # version reste en base, les plateformes bougent très peu)
-  ingest_source gfw bash -c 'python scripts/ingest_gfw.py && { python scripts/ingest_gfw_infra.py || echo "!!! Plateformes offshore : ingestion impossible, version précédente conservée"; }'
+  ingest_source gfw bash -c 'python scripts/ingest_gfw.py && { python scripts/ingest_gfw_infra.py || echo "!!! Plateformes offshore : ingestion impossible, version précédente conservée"; python scripts/ingest_gfw_identity.py || echo "!!! Identité des navires : ingestion impossible, version précédente conservée"; }'
 else
   echo "GFW_TOKEN absent : source Global Fishing Watch ignorée"
 fi

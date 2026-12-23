@@ -334,6 +334,42 @@ le cumul additionne toutes les images, un même navire peut y compter plusieurs 
 recouper. Les détections radar arrivent avec ~5 jours de décalage, les plateformes avec ~3 mois.
 Sources : © Global Fishing Watch, données Copernicus Sentinel-1/2.
 
+## Pêche dans les aires marines protégées
+
+Le Gabon a créé en 2017 un réseau de 20 aires protégées aquatiques (décret n°00161/PR du 1er juin 2017) :
+**9 parcs marins**, où la pêche industrielle et artisanale est interdite, et **11 réserves aquatiques**, où elle est
+encadrée. Chaque événement Global Fishing Watch indique les aires (identifiants WDPA) qu'il traverse.
+
+| Étape | Détail |
+|---|---|
+| Ingestion | `ingest_gfw.py` récupère aussi `public-global-fishing-events` (pêche apparente des navires de pêche AIS) |
+| Référentiel | seed `aires_marines_protegees` : nom, type, pays et **régime de pêche** (Interdite / Réglementée / Hors Gabon). La base mondiale WDPA ne renseigne pas les zones de non-prélèvement du Gabon : le régime vient du décret. `scripts/ingest_gfw_mpa.py` liste les aires traversées par les événements (pour compléter le seed). |
+| dbt | `fct_peche_aire_protegee` (un épisode de pêche × une aire) ; nouvelle alerte `peche_zone_interdite` dans `fct_maritime_alert` |
+| Score de risque | + 15 pts au 1er épisode de pêche en zone interdite, + 1 par épisode suivant (max 25) |
+| Tableau de bord | alertes « Pêche en zone interdite » sur la carte, section « Pêche dans les aires marines protégées » dans l'onglet Alertes |
+| Alertes | nouveaux épisodes dans l'e-mail quotidien (l'historique est enregistré comme point de départ) |
+
+**Limites** : la pêche GFW est « apparente » (estimée à partir de la vitesse et de la trajectoire AIS) ; un
+épisode long peut ne traverser qu'une partie d'une aire ; seuls les navires équipés d'AIS sont vus. Le Parc marin
+de l'île Mbanié est classé « Hors Gabon » depuis l'arrêt de la Cour internationale de Justice du 19 mai 2025.
+
+## Identité des navires
+
+GFW crée un nouvel identifiant quand un navire change de nom ou cesse d'émettre son nom : un même navire peut
+apparaître sous plusieurs identifiants (53 MMSI partagés sur 989 identifiants au Gabon), et ses signaux se
+retrouvent dispersés entre plusieurs fiches.
+
+| Étape | Détail |
+|---|---|
+| Ingestion | `scripts/ingest_gfw_identity.py` : API Vessels (`public-global-vessel-identity`), lots de 50 identifiants regroupés par MMSI (l'API ne regroupe que les identifiants d'une même requête) |
+| dbt | `stg_gfw__identity`, `dim_navire_identite` : chaque identifiant -> navire réel (`navire_id`) et identité principale |
+| Regroupement | 1. regroupement GFW (API) ; 2. même MMSI valide sans jamais deux noms différents (« NOM » + « sans nom », « GUO JI 839 » / « GUOJI839 »). Un MMSI émis sous deux noms n'est pas regroupé : il est signalé |
+| Score de risque v3 | calculé par **navire réel** ; identité : 5 pts sans nom, 5 pts navire de pêche sans aucune autorisation publique connue, 5 pts MMSI émis sous plusieurs noms (max 15) |
+| Tableau de bord | fiche navire : identités regroupées, IMO, indicatif, engin, registres, autorisations, liste INN |
+
+**Limites** : une autorisation absente des registres publics (ORGP, registres nationaux suivis par GFW) n'est pas
+une absence d'autorisation : un accord de pêche national peut ne pas être publié.
+
 ## CI/CD : GitHub Actions
 
 Chaque `git push` déclenche toute la chaîne, sans commande manuelle :

@@ -29,7 +29,8 @@ from load_raw import connect  # noqa: E402
 
 DASHBOARD = os.environ.get(
     "DASHBOARD_URL", "https://app-gabon-dashboard.bravebeach-54da8fc8.polandcentral.azurecontainerapps.io")
-TYPES = {"coupure_ais": "Coupure AIS", "rencontre_en_mer": "Rencontre en mer"}
+TYPES = {"coupure_ais": "Coupure AIS", "rencontre_en_mer": "Rencontre en mer",
+         "peche_zone_interdite": "Pêche en zone interdite"}
 COULEURS = {"Critique": "#dc2626", "Élevé": "#ea580c"}
 
 
@@ -57,11 +58,11 @@ def collect(cur):
     alertes = fetch(cur, """
         select 'alert:' || a.event_id as cle, a.type_alerte, a.debut, a.duree_h, a.distance_cote_km,
                a.latitude, a.longitude, v.nom_navire, v.mmsi, v.pavillon, v.categorie_navire,
-               r.nom_navire as nom_navire_rencontre
+               r.nom_navire as nom_navire_rencontre, a.detail
         from dbt_marts.fct_maritime_alert a
         join dbt_marts.dim_vessel v using (vessel_id)
         left join dbt_marts.dim_vessel r on r.vessel_id = a.navire_rencontre_id
-        where a.type_alerte in ('coupure_ais', 'rencontre_en_mer')
+        where a.type_alerte in ('coupure_ais', 'rencontre_en_mer', 'peche_zone_interdite')
           and not exists (select 1 from ops.notifications_envoyees n where n.cle = 'alert:' || a.event_id)
         order by a.debut desc""")
     cur.execute("select to_regclass('dbt_marts.fct_sar_detection') is not null")
@@ -82,6 +83,15 @@ def collect(cur):
                         [(f_["cle"],) for f_ in fantomes])
         print(f"Radar : {len(fantomes)} détection(s) historique(s) enregistrée(s) comme point de départ (sans envoi).")
         fantomes = []
+    # Même principe pour la pêche en zone interdite, ajoutée après coup : l'historique sert de point de départ.
+    cur.execute("select count(*) from ops.notifications_envoyees where type = 'peche'")
+    peches = [a for a in alertes if a["type_alerte"] == "peche_zone_interdite"]
+    if peches and not premier and cur.fetchone()[0] == 0:
+        cur.executemany("insert into ops.notifications_envoyees (cle, type) values (%s, 'peche') on conflict do nothing",
+                        [(a["cle"],) for a in peches])
+        print(f"Pêche en zone interdite : {len(peches)} épisode(s) historique(s) enregistré(s) comme point de départ "
+              f"(sans envoi).")
+        alertes = [a for a in alertes if a["type_alerte"] != "peche_zone_interdite"]
     return premier, risques, alertes, fantomes
 
 
@@ -121,6 +131,8 @@ Les prochains e-mails ne signaleront que les <b>nouveautés</b>.</p>""")
             det = f"{a['duree_h']:.0f} h · {a['distance_cote_km'] or 0:.0f} km de la côte"
             if a["nom_navire_rencontre"]:
                 det += f" · avec {nom(a['nom_navire_rencontre'])}"
+            if a["type_alerte"] == "peche_zone_interdite" and a.get("detail"):
+                det += f" · <b>{html.escape(a['detail'])}</b>"
             parts.append(f"<tr><td style='{td}'>{a['debut']:%d/%m/%Y %H:%M}</td><td style='{td}'>{TYPES[a['type_alerte']]}</td>"
                          f"<td style='{td}'><b>{nom(a['nom_navire'])}</b> ({html.escape(a['pavillon'] or '?')})</td>"
                          f"<td style='{td}'>{det}<br><span style='color:#64748b'>{a['latitude']}, {a['longitude']}</span></td></tr>")
@@ -197,7 +209,8 @@ def main():
                 return
             if send(subject, body, text):
                 cur.executemany("insert into ops.notifications_envoyees (cle, type) values (%s, %s) on conflict do nothing",
-                                [(r["cle"], "risque") for r in risques] + [(a["cle"], "alerte") for a in alertes]
+                                [(r["cle"], "risque") for r in risques] + [(a["cle"], "peche" if a["type_alerte"] == "peche_zone_interdite" else "alerte")
+                                                                                 for a in alertes]
                                 + [(f_["cle"], "radar") for f_ in fantomes])
             conn.commit()
     finally:
